@@ -1,4 +1,4 @@
-import { symlink, unlink } from 'node:fs/promises';
+import { symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
@@ -842,6 +842,143 @@ describe('GraphSession', () => {
       await repo.checkout(first);
 
       expect(await refsByHash('auto')).toEqual([[first, []]]);
+    });
+  });
+
+  describe('refresh', () => {
+    const repositoryChanged = { type: 'repositoryChanged' };
+    const refresh = { type: 'refresh' };
+
+    function hashes(): [string, string[]][] {
+      return messages.flatMap((message): [string, string[]][] =>
+        message.type === 'rows' || message.type === 'appendRows'
+          ? [[message.type, message.rows.map((row) => ('hash' in row ? row.hash : `${row.direction} ${row.ref}`))]]
+          : [],
+      );
+    }
+
+    it('reloads the history when a commit moves the current branch', async () => {
+      const first = await repo.commit('first');
+      start(200);
+      await session.handle(ready);
+
+      const second = await repo.commit('second');
+      await session.handle(repositoryChanged);
+
+      expect(hashes()).toEqual([
+        ['rows', [first]],
+        ['rows', [second, first]],
+      ]);
+    });
+
+    it('redraws Auto for the checked-out branch after a branch switch', async () => {
+      const base = await repo.commit('base');
+      await repo.branch('topic');
+      const onMain = await repo.commit('on main');
+      await repo.checkout('topic');
+      const onTopic = await repo.commit('on topic');
+      await repo.checkout('main');
+      start(200);
+      await session.handle(ready);
+
+      await repo.checkout('topic');
+      await session.handle(repositoryChanged);
+
+      expect(hashes()).toEqual([
+        ['rows', [onMain, base]],
+        ['rows', [onTopic, base]],
+      ]);
+    });
+
+    it('posts nothing when the repository changes without moving a ref', async () => {
+      const only = await repo.commit('only');
+      start(200);
+      await session.handle(ready);
+
+      await writeFile(join(repo.path, 'untracked.txt'), 'x\n');
+      await session.handle(repositoryChanged);
+
+      expect(hashes()).toEqual([['rows', [only]]]);
+    });
+
+    it('cancels the ref check when history starts over meanwhile', async () => {
+      const first = await repo.commit('first');
+      start(200);
+      await session.handle(ready);
+
+      const second = await repo.commit('second');
+      await Promise.all([session.handle(repositoryChanged), session.handle(ready)]);
+
+      expect(hashes()).toEqual([
+        ['rows', [first]],
+        ['rows', [second, first]],
+      ]);
+    });
+
+    it('reloads as many commits as were loaded, in one page', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      start(1);
+      await session.handle(ready);
+      await session.handle(nextPage);
+
+      const fourth = await repo.commit('fourth');
+      await session.handle(repositoryChanged);
+      await session.handle(nextPage);
+
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['appendRows', [second]],
+        ['rows', [fourth, third]],
+        ['appendRows', [second]],
+      ]);
+    });
+
+    it('keeps the loaded depth across a reload that starts before the previous one posts', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      start(1);
+      await session.handle(ready);
+      await session.handle(nextPage);
+
+      await Promise.all([session.handle(refresh), session.handle(refresh)]);
+
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['appendRows', [second]],
+        ['rows', [third, second]],
+      ]);
+    });
+
+    it('counts loaded commits, not incoming/outgoing rows, toward the reload depth', async () => {
+      await repo.commit('root');
+      await repo.addRemote('origin');
+      await repo.push('origin', 'main', { setUpstream: true });
+      const local = await repo.commit('local');
+      start(1);
+      await session.handle(ready);
+
+      await session.handle(refresh);
+
+      expect(hashes()).toEqual([
+        ['rows', ['outgoing main', local]],
+        ['rows', ['outgoing main', local]],
+      ]);
+    });
+
+    it('reloads on refresh even when no ref moved', async () => {
+      const only = await repo.commit('only');
+      start(200);
+      await session.handle(ready);
+
+      await session.handle(refresh);
+
+      expect(hashes()).toEqual([
+        ['rows', [only]],
+        ['rows', [only]],
+      ]);
     });
   });
 

@@ -37,6 +37,9 @@ async function viewIsShownInSourceControlByDefault(): Promise<void> {
 
   await vscode.commands.executeCommand('workbench.view.scm');
   assert.ok(await waitFor(() => extension.exports.visible), 'view not shown in Source Control');
+  for (const action of ['Ref Filter', 'Fetch', 'Refresh']) {
+    assert.ok(await waitFor(() => paneHasAction('Git Graph', action)), `${action} action not shown in Source Control`);
+  }
 }
 
 // Global target: the launch opens no folder. The workbench applies `when` clauses after `update` resolves, so each
@@ -52,7 +55,9 @@ async function viewMovesWithTheLocationSetting(): Promise<void> {
     assert.ok(await waitFor(() => partHasAction('activitybar', 'Git Graph')), 'Activity Bar entry not shown');
     await vscode.commands.executeCommand('workbench.view.extension.gitGraphSidebar');
     assert.ok(await waitFor(() => extension.exports.visible), 'view not shown in its Activity Bar container');
-    assert.ok(await waitFor(() => partHasAction('sidebar', 'Ref Filter')), 'Ref Filter action not shown in its Activity Bar container');
+    for (const action of ['Ref Filter', 'Fetch', 'Refresh']) {
+      assert.ok(await waitFor(() => partHasAction('sidebar', action)), `${action} action not shown in its Activity Bar container`);
+    }
   } finally {
     await settings.update('location', undefined, vscode.ConfigurationTarget.Global);
   }
@@ -60,6 +65,14 @@ async function viewMovesWithTheLocationSetting(): Promise<void> {
   assert.ok(await waitFor(async () => !(await partHasAction('activitybar', 'Git Graph'))), 'unused Activity Bar container still shown');
   await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
   assert.ok(await waitFor(() => extension.exports.visible), 'view not back in Source Control');
+}
+
+// The view's own header among the Source Control views; built-in Git's views have their own Fetch and Refresh.
+async function paneHasAction(title: string, label: string): Promise<boolean> {
+  const labels = await evaluate(
+    `[...document.querySelectorAll('.part.sidebar .pane-header')].filter((h) => h.querySelector('.title')?.textContent === ${JSON.stringify(title)}).flatMap((h) => [...h.querySelectorAll('.action-label')].map((e) => e.getAttribute('aria-label')))`,
+  );
+  return Array.isArray(labels) && labels.includes(label);
 }
 
 async function partHasAction(part: 'activitybar' | 'sidebar', label: string): Promise<boolean> {

@@ -15,6 +15,8 @@ export function activate(context: vscode.ExtensionContext): GraphViewProvider {
     vscode.workspace.registerTextDocumentContentProvider(REVISION_SCHEME, new RevisionContentProvider()),
     review,
     vscode.commands.registerCommand('gitGraphSidebar.selectRefFilter', () => provider.selectRefFilter()),
+    vscode.commands.registerCommand('gitGraphSidebar.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('gitGraphSidebar.fetch', () => provider.fetch()),
     vscode.commands.registerCommand('gitGraphSidebar.nextChange', () => review.next()),
     vscode.commands.registerCommand('gitGraphSidebar.previousChange', () => review.previous()),
   );

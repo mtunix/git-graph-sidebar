@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
-import { isRefFilter, type RefFilter, type SetRefFilterMessage, type SettingsMessage } from '../protocol';
+import { isRefFilter, type RefFilter, type RefreshMessage, type RepositoryChangedMessage, type SetRefFilterMessage, type SettingsMessage } from '../protocol';
 import { pickRefFilter } from './refFilterPicker';
 import type { ReviewController } from './reviewController';
 import type { API, GitExtension, Repository } from './vendor/git';
@@ -12,7 +12,12 @@ import { webviewStrings } from './webviewStrings';
 interface HostedView {
   readonly view: vscode.WebviewView;
   readonly session: Promise<GraphSession | undefined>;
+  /** Built-in Git's change events for the session's repository. */
+  readonly subscriptions: vscode.Disposable[];
 }
+
+const refresh: RefreshMessage = { type: 'refresh' };
+const repositoryChanged: RepositoryChangedMessage = { type: 'repositoryChanged' };
 
 /** Hosts each graph webview and pipes its messages to its own GraphSession for the built-in Git's selected repository. */
 export class GraphViewProvider implements vscode.WebviewViewProvider {
@@ -37,7 +42,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     view.webview.html = renderHtml(view.webview, dist);
 
-    const hosted: HostedView = { view, session: createSession(view.webview, this.workspaceState, this.review).catch(this.logError) };
+    const subscriptions: vscode.Disposable[] = [];
+    const hosted: HostedView = { view, session: this.openSession(view.webview, subscriptions).catch(this.logError), subscriptions };
     this.views.add(hosted);
     view.webview.onDidReceiveMessage((message: unknown) => {
       // Every load of the webview, also after it was hidden, starts with `ready`.
@@ -62,8 +68,18 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
       this.views.delete(hosted);
       void hosted.session.then((s) => {
         s?.dispose();
+        vscode.Disposable.from(...hosted.subscriptions).dispose();
       });
     });
+  }
+
+  private async openSession(webview: vscode.Webview, subscriptions: vscode.Disposable[]): Promise<GraphSession> {
+    const git = await gitApi();
+    const repository = await selectedRepository(git);
+    const session = createSession(git, repository, webview, this.workspaceState, this.review);
+    // Fires after every git status run; the session reloads only when a ref moved.
+    subscriptions.push(repository.state.onDidChange(() => void this.forward(session, repositoryChanged)));
+    return session;
   }
 
   /** Forwards to the live view's session; smoke tests post here to stand in for clicks. */
@@ -72,10 +88,39 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   }
 
   private liveSession(): Promise<GraphSession | undefined> | undefined {
-    return [...this.views].at(-1)?.session;
+    return this.liveView()?.session;
   }
 
-  private async forward(session: Promise<GraphSession | undefined> | undefined, message: unknown): Promise<void> {
+  private liveView(): HostedView | undefined {
+    return [...this.views].at(-1);
+  }
+
+  refresh(): Promise<void> {
+    return this.forward(this.liveSession(), refresh);
+  }
+
+  /** Fetches all remotes of the shown repository through built-in Git, which asks for credentials as usual. */
+  async fetch(): Promise<void> {
+    const live = this.liveView();
+    const session = await live?.session;
+    if (live === undefined || session === undefined) {
+      return;
+    }
+    const repository = (await gitApi()).getRepository(vscode.Uri.file(session.repositoryRoot));
+    if (repository === null) {
+      return;
+    }
+    try {
+      await vscode.window.withProgress({ location: { viewId: live.view.viewType } }, () => repository.fetch({ all: true }));
+    } catch (error) {
+      this.logError(error);
+      void vscode.window.showErrorMessage(vscode.l10n.t('Fetch failed: {0}', gitErrorDetail(error)));
+      return;
+    }
+    await this.forward(session, repositoryChanged);
+  }
+
+  private async forward(session: GraphSession | Promise<GraphSession | undefined> | undefined, message: unknown): Promise<void> {
     try {
       await (await session)?.handle(message);
     } catch (error) {
@@ -108,9 +153,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   };
 }
 
-async function createSession(webview: vscode.Webview, workspaceState: vscode.Memento, review: ReviewController): Promise<GraphSession> {
-  const git = await gitApi();
-  const repository = await selectedRepository(git);
+function createSession(git: API, repository: Repository, webview: vscode.Webview, workspaceState: vscode.Memento, review: ReviewController): GraphSession {
   const repositoryRoot = repository.rootUri.fsPath;
   const session = new GraphSession(
     {
@@ -142,6 +185,19 @@ function postSettings(webview: vscode.Webview): void {
   const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
   const message: SettingsMessage = { type: 'settings', showAuthorAndDate };
   void webview.postMessage(message);
+}
+
+/** Built-in Git rejects with a GitError, which is no Error and carries git's own message in `stderr`. */
+function gitErrorDetail(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    if ('stderr' in error && typeof error.stderr === 'string' && error.stderr.trim() !== '') {
+      return error.stderr.trim();
+    }
+    if ('message' in error && typeof error.message === 'string') {
+      return error.message;
+    }
+  }
+  return String(error);
 }
 
 function refFilterKey(repositoryRoot: string): string {
