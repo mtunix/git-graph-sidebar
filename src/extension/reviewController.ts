@@ -14,9 +14,8 @@ import {
   type ReviewStep,
 } from '../core/reviewNavigator';
 import type { FileChange } from '../protocol';
-import { openDiff } from './graphViewProvider';
-import { gitApi } from './repositories';
-import { openRepositoryRoots } from './revisionContentProvider';
+import { openDiff } from './openDiff';
+import { gitApi, isOpenRepository } from './repositories';
 
 const HINT_MS = 3000;
 
@@ -168,7 +167,7 @@ export class ReviewController implements vscode.Disposable {
     }
     const git = await gitApi();
     // Same trust boundary as the content provider: only repositories the user opened in Git.
-    if (!(await openRepositoryRoots(git)).includes(file.repositoryRoot)) {
+    if (!(await isOpenRepository(git, file.repositoryRoot))) {
       return undefined;
     }
     const { repositoryRoot } = file;
