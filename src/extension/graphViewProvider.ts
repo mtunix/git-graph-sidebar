@@ -6,9 +6,9 @@ import { rememberSearch, searchHistoryOf } from '../core/searchHistory';
 import {
   fileLayoutOf,
   isRefFilter,
-  isSearchInput,
   isTreeFocusMessage,
   parseRowMenuCommand,
+  parseWebviewMessage,
   type EmptyStateMessage,
   type NoRepositoryReason,
   type FileLayout,
@@ -66,12 +66,19 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [this.dist] };
     const hosted: HostedView = { view, session: undefined, sessionSubscription: undefined, rendered: false };
     this.views.add(hosted);
-    view.webview.onDidReceiveMessage((message: unknown) => {
-      if (isTreeFocusMessage(message)) {
-        return setTreeFocus(message.focused).catch(this.logError);
+    view.webview.onDidReceiveMessage((raw: unknown) => {
+      if (isTreeFocusMessage(raw)) {
+        return setTreeFocus(raw.focused).catch(this.logError);
+      }
+      let message: WebviewMessage;
+      try {
+        message = parseWebviewMessage(raw);
+      } catch (error) {
+        this.logError(error);
+        return undefined;
       }
       // Every load of the webview, also after it was hidden, starts with `ready`.
-      if (isReadyMessage(message)) {
+      if (message.type === 'ready') {
         this.postSettings(view.webview);
         this.postSearchHistory(view.webview);
         const shown = this.repositories.shown;
@@ -79,9 +86,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
           postEmptyState(view.webview, shown);
         }
       }
-      const searched = searchedText(message);
-      if (searched !== undefined && searched.trim() !== '') {
-        this.recordSearch(searched);
+      if (message.type === 'search' && message.text.trim() !== '') {
+        this.recordSearch(message.text);
       }
       return this.forward(hosted.session, message);
     });
@@ -343,17 +349,6 @@ const FILE_LAYOUT_KEY = 'gitGraphSidebar.fileLayout';
 /** Context key for keybindings that act on the focused row; `focusedView` stays unset while a webview has focus. */
 async function setTreeFocus(focused: boolean): Promise<void> {
   await vscode.commands.executeCommand('setContext', 'gitGraphSidebar.treeFocus', focused);
-}
-
-/** Type only; the session validates the rest. */
-function isReadyMessage(message: unknown): boolean {
-  return typeof message === 'object' && message !== null && 'type' in message && message.type === 'ready';
-}
-
-function searchedText(message: unknown): string | undefined {
-  return typeof message === 'object' && message !== null && 'type' in message && message.type === 'search' && isSearchInput(message)
-    ? message.text
-    : undefined;
 }
 
 function postEmptyState(webview: vscode.Webview, reason: NoRepositoryReason): void {
