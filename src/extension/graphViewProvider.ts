@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
-import { toRevisionUri, type DiffRequest } from '../core/revision';
+import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
 import type { API, GitExtension, Repository } from './vendor/git';
 
 /** Hosts the webview and pipes its messages to a GraphSession for the built-in Git's selected repository. */
@@ -65,9 +65,10 @@ function pageSize(): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_PAGE_SIZE;
 }
 
-async function openDiff({ commit, left, right, preview }: DiffRequest): Promise<void> {
-  const title = vscode.l10n.t('{0} ({1})', posix.basename(right.path), commit.slice(0, 7));
-  const options: vscode.TextDocumentShowOptions = { preview };
+/** `selection` places the cursor in the modified side. */
+export async function openDiff({ commit, left, right, preview }: DiffRequest, selection?: vscode.Range): Promise<void> {
+  const title = vscode.l10n.t('{0} ({1})', posix.basename(right.path), shortHash(commit));
+  const options: vscode.TextDocumentShowOptions = selection === undefined ? { preview } : { preview, selection };
   await vscode.commands.executeCommand('vscode.diff', vscode.Uri.from(toRevisionUri(left)), vscode.Uri.from(toRevisionUri(right)), title, options);
 }
 

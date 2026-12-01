@@ -8,6 +8,7 @@ describe('revision URI', () => {
   it.each<[string, RevisionFile]>([
     ['a file at a revision', { repositoryRoot: '/repo', revision: HASH, path: 'src/a.ts' }],
     ['the empty side', { repositoryRoot: '/repo', path: 'src/a.ts' }],
+    ['the empty side of a deleted file', { repositoryRoot: '/repo', path: 'src/a.ts', commit: HASH }],
     ['a SHA-256 revision', { repositoryRoot: '/repo', revision: 'b'.repeat(64), path: 'a.ts' }],
     ['URI delimiters in root and path', { repositoryRoot: 'C:\\my repo&x=1', revision: HASH, path: 'dir #1/a?b%20=c.ts' }],
   ])('round-trips %s', (_, file) => {
@@ -24,6 +25,7 @@ describe('revision URI', () => {
   it.each([
     ['another scheme', { scheme: 'file', path: '/a.ts', query: 'repository=%2Frepo' }],
     ['a revision that is not an object name', { scheme: REVISION_SCHEME, path: '/a.ts', query: 'repository=%2Frepo&revision=--output%3Dx' }],
+    ['a commit that is not an object name', { scheme: REVISION_SCHEME, path: '/a.ts', query: 'repository=%2Frepo&commit=HEAD' }],
     ['no repository', { scheme: REVISION_SCHEME, path: '/a.ts', query: `revision=${HASH}` }],
     ['no file path', { scheme: REVISION_SCHEME, path: '/', query: 'repository=%2Frepo' }],
   ])('rejects %s', (_, uri) => {

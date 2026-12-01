@@ -2,7 +2,7 @@ import { parseWebviewMessage, type CommitRow, type HostMessage, type WebviewMess
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
-import type { DiffRequest, RevisionFile } from './revision';
+import { toDiffRequest, type DiffRequest } from './revision';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -78,13 +78,7 @@ export class GraphSession {
         if (file === undefined) {
           throw new Error(`${path} is not changed by ${hash}`);
         }
-        const { repositoryRoot } = this.options;
-        const left: RevisionFile =
-          file.status === 'A' || parent === undefined
-            ? { repositoryRoot, path }
-            : { repositoryRoot, revision: parent, path: file.oldPath ?? path };
-        const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path } : { repositoryRoot, revision: hash, path };
-        await this.openDiff({ commit: hash, left, right, preview });
+        await this.openDiff(toDiffRequest(this.options.repositoryRoot, hash, parent, file, preview));
         return;
       }
     }

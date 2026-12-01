@@ -22,7 +22,7 @@ Node, npm, git.
 
 Layers:
 
-- `src/core/`: graph session. No `vscode`; owns git and view state.
+- `src/core/`: graph session and review navigator. No `vscode`; owns git and view state.
 - `src/extension/`: `vscode` glue. Forwards webview messages to the session unparsed.
 - `src/webview/`: Preact. Renders state, posts intents.
 - `src/protocol.ts`: the messages between them. The session validates every webview message, so tests drive it like
