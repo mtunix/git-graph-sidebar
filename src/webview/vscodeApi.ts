@@ -1,5 +1,5 @@
 import { readDataBlock } from './dataBlock';
-import { isSearchInput, type SearchInput, type WebviewMessage } from '../protocol';
+import { isSearchInput, type SearchInput, type TreeFocusMessage, type WebviewMessage } from '../protocol';
 
 /** Filter lists only the matches; Highlight marks them in the graph. */
 export type SearchMode = 'filter' | 'highlight';
@@ -15,7 +15,7 @@ export interface WebviewState {
 }
 
 export interface VsCodeApi {
-  postMessage(message: WebviewMessage): void;
+  postMessage(message: WebviewMessage | TreeFocusMessage): void;
   getState(): WebviewState | undefined;
   setState(state: WebviewState): void;
 }

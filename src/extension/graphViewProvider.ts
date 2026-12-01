@@ -8,6 +8,7 @@ import {
   fileLayoutOf,
   isRefFilter,
   isSearchInput,
+  isTreeFocusMessage,
   parseRowMenuCommand,
   type EmptyStateMessage,
   type NoRepositoryReason,
@@ -19,6 +20,7 @@ import {
   type SearchHistoryMessage,
   type SetRefFilterMessage,
   type SettingsMessage,
+  type ShowHoverMessage,
   type WebviewMessage,
 } from '../protocol';
 import { pickRefFilter } from './refFilterPicker';
@@ -69,6 +71,9 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     const hosted: HostedView = { view, session: undefined, sessionSubscription: undefined, rendered: false };
     this.views.add(hosted);
     view.webview.onDidReceiveMessage((message: unknown) => {
+      if (isTreeFocusMessage(message)) {
+        return setTreeFocus(message.focused).catch(this.logError);
+      }
       // Every load of the webview, also after it was hidden, starts with `ready`.
       if (isReadyMessage(message)) {
         this.postSettings(view.webview);
@@ -90,6 +95,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.onDidDispose(() => {
       positionListener.dispose();
       this.views.delete(hosted);
+      void setTreeFocus(false).catch(this.logError);
       closeSession(hosted);
     });
     // The page carries the repository, so it renders once that is known.
@@ -227,6 +233,14 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** Every view gets it: the API doesn't say which one has focus. */
+  showHover(): void {
+    const message: ShowHoverMessage = { type: 'showHover' };
+    for (const { view } of this.views) {
+      void view.webview.postMessage(message);
+    }
+  }
+
   /** Picks the shown repository's ref filter, persists it and redraws the graph. */
   selectRefFilter(): Promise<void> {
     return this.pickAndApplyRefFilter().catch(this.logError);
@@ -323,6 +337,11 @@ const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';
 const SEARCH_HISTORY_KEY = 'gitGraphSidebar.searchHistory';
 /** Global state key and context key of the menus' `when` clauses. */
 const FILE_LAYOUT_KEY = 'gitGraphSidebar.fileLayout';
+
+/** Context key for keybindings that act on the focused row; `focusedView` stays unset while a webview has focus. */
+async function setTreeFocus(focused: boolean): Promise<void> {
+  await vscode.commands.executeCommand('setContext', 'gitGraphSidebar.treeFocus', focused);
+}
 
 /** Type only; the session validates the rest. */
 function isReadyMessage(message: unknown): boolean {

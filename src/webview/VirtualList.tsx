@@ -1,6 +1,6 @@
-import { Fragment, type ComponentChildren, type JSX } from 'preact';
+import { Fragment, type ComponentChildren, type HTMLAttributes, type JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { revealScrollTop, rowWindow } from './rowWindow';
+import { revealScrollTop, rowWindow, type RevealAlign } from './rowWindow';
 
 const OVERSCAN_ROWS = 10;
 /** Rows left below the viewport when the next page is requested. */
@@ -10,15 +10,23 @@ export interface VirtualListProps<T> {
   readonly items: readonly T[];
   readonly rowHeight: number;
   readonly itemKey: (item: T) => string;
-  /** One `<li>`, `rowHeight` tall. */
-  readonly renderItem: (item: T) => ComponentChildren;
+  /** One `<li>`, `rowHeight` tall, with the id `virtualRowId(index)`. */
+  readonly renderItem: (item: T, index: number) => ComponentChildren;
   /** Called once per `items` while the viewport is near the end; undefined once nothing more will load. */
   readonly onNearEnd: (() => void) | undefined;
   /** Applied whenever items change until the user scrolls: later pages extend the reach, restored file rows shift it. */
   readonly restoreScrollTop: number | undefined;
   readonly onScroll: (scrollTop: number) => void;
   /** Each new object scrolls the item with this key into view, ending any restore. */
-  readonly reveal?: { readonly key: string } | undefined;
+  readonly reveal?: { readonly key: string; readonly align: RevealAlign } | undefined;
+  /** Spread onto the `<ul>`, e.g. the tree role and its key handling. */
+  readonly listAttributes?: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'>;
+  /** The `<ul>`'s active descendant while rendered. */
+  readonly activeIndex?: number;
+}
+
+export function virtualRowId(index: number): string {
+  return `row-${String(index)}`;
 }
 
 /** A scrolling list that renders only the rows in view, each `rowHeight` tall. */
@@ -31,6 +39,8 @@ export function VirtualList<T>({
   restoreScrollTop,
   onScroll,
   reveal,
+  listAttributes,
+  activeIndex = -1,
 }: VirtualListProps<T>): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -73,12 +83,15 @@ export function VirtualList<T>({
   const revealedAtMount = useRef(reveal);
   useLayoutEffect(() => {
     const element = container.current;
-    const index = reveal === undefined ? -1 : items.findIndex((item) => itemKey(item) === reveal.key);
-    if (element === null || index < 0 || reveal === revealedAtMount.current) {
+    if (element === null || reveal === undefined || reveal === revealedAtMount.current) {
+      return;
+    }
+    const index = items.findIndex((item) => itemKey(item) === reveal.key);
+    if (index < 0) {
       return;
     }
     pendingRestore.current = undefined;
-    element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight);
+    element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight, reveal.align);
     setScrollTop(element.scrollTop);
   }, [reveal]);
 
@@ -107,9 +120,14 @@ export function VirtualList<T>({
         }
       }}
     >
-      <ul class="rows-content" style={{ height: `${String(items.length * rowHeight)}px`, paddingTop: `${String(start * rowHeight)}px` }}>
-        {items.slice(start, end).map((item) => (
-          <Fragment key={itemKey(item)}>{renderItem(item)}</Fragment>
+      <ul
+        {...listAttributes}
+        class="rows-content"
+        style={{ height: `${String(items.length * rowHeight)}px`, paddingTop: `${String(start * rowHeight)}px` }}
+        aria-activedescendant={activeIndex >= start && activeIndex < end ? virtualRowId(activeIndex) : undefined}
+      >
+        {items.slice(start, end).map((item, i) => (
+          <Fragment key={itemKey(item)}>{renderItem(item, start + i)}</Fragment>
         ))}
       </ul>
     </div>

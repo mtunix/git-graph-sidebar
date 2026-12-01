@@ -156,6 +156,16 @@ export interface StartReviewMessage {
   readonly path?: string;
 }
 
+/** Webview → extension glue, not the session: whether the view's tree holds keyboard focus; VS Code tracks none inside webviews. */
+export interface TreeFocusMessage {
+  readonly type: 'treeFocus';
+  readonly focused: boolean;
+}
+
+export function isTreeFocusMessage(value: unknown): value is TreeFocusMessage {
+  return typeof value === 'object' && value !== null && 'type' in value && value.type === 'treeFocus' && 'focused' in value && typeof value.focused === 'boolean';
+}
+
 /** Webview → host: put a commit's full message on the clipboard. */
 export interface CopyMessageMessage {
   readonly type: 'copyMessage';
@@ -342,6 +352,11 @@ export interface SearchHistoryMessage {
   readonly entries: readonly string[];
 }
 
+/** Host → webview: Show Hover was pressed; the view holding focus opens the card of its focused commit. */
+export interface ShowHoverMessage {
+  readonly type: 'showHover';
+}
+
 /** Host → webview: scroll to a commit; its row was posted before. */
 export interface RevealCommitMessage {
   readonly type: 'revealCommit';
@@ -359,6 +374,7 @@ export type HostMessage =
   | SearchResultsMessage
   | SearchHistoryMessage
   | EmptyStateMessage
+  | ShowHoverMessage
   | RevealCommitMessage;
 
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
@@ -394,6 +410,11 @@ export const WEBVIEW_STRING_KEYS = [
   'filesChanged',
   'incomingChanges',
   'outgoingChanges',
+  'added',
+  'modified',
+  'deleted',
+  'renamedFrom',
+  'graphLabel',
   'searchCommits',
   'matchCase',
   'useRegularExpression',

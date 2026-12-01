@@ -79,6 +79,13 @@ export function pressFunctionKey(n: number, modifiers: KeyModifiers = {}): Promi
   return pressKey(`F${String(n)}`, `F${String(n)}`, 111 + n, modifiers);
 }
 
+const NAMED_KEYS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27 } as const;
+
+/** An unmodified arrow, Enter or Escape key press. */
+export function pressNamedKey(key: keyof typeof NAMED_KEYS): Promise<void> {
+  return pressKey(key, key, NAMED_KEYS[key]);
+}
+
 /** A key press as the keyboard would send it; `key`, `code` and `keyCode` as in a DOM KeyboardEvent. Types no text. */
 export async function pressKey(key: string, code: string, keyCode: number, modifiers: KeyModifiers = {}): Promise<void> {
   // CDP modifier bits: Alt 1, Ctrl 2, Shift 8.

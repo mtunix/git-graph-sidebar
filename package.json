@@ -176,6 +176,11 @@
         "command": "gitGraphSidebar.copyRelativePath",
         "title": "%command.copyRelativePath%",
         "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.showHover",
+        "title": "%command.showHover%",
+        "category": "%command.category%"
       }
     ],
     "menus": {
@@ -283,6 +288,10 @@
         {
           "command": "gitGraphSidebar.copyRelativePath",
           "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.showHover",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -343,6 +352,12 @@
         "command": "gitGraphSidebar.previousChange",
         "key": "shift+alt+f5",
         "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+      },
+      {
+        "command": "gitGraphSidebar.showHover",
+        "key": "ctrl+k ctrl+i",
+        "mac": "cmd+k cmd+i",
+        "when": "gitGraphSidebar.treeFocus"
       }
     ]
   },

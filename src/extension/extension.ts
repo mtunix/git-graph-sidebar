@@ -27,6 +27,9 @@ export function activate(context: vscode.ExtensionContext): GraphViewProvider {
     vscode.commands.registerCommand('gitGraphSidebar.viewAsList', () => provider.setFileLayout('list')),
     vscode.commands.registerCommand('gitGraphSidebar.nextChange', () => review.next()),
     vscode.commands.registerCommand('gitGraphSidebar.previousChange', () => review.previous()),
+    vscode.commands.registerCommand('gitGraphSidebar.showHover', () => {
+      provider.showHover();
+    }),
     ...registerRowCommands(provider),
   );
   return provider;

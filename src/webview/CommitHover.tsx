@@ -14,11 +14,15 @@ export interface HoverTarget {
   readonly commit: ListedCommit;
   /** The row's viewport rectangle when the card opened. */
   readonly anchor: DOMRect;
+  /** Opened by the keyboard: the card takes focus, so screen readers read it, and hands it back here when it closes. */
+  readonly returnFocus?: HTMLElement;
 }
 
 export interface Hover {
   readonly target: HoverTarget | undefined;
   readonly enterRow: (commit: ListedCommit, row: Element) => void;
+  /** At once, for the keyboard. */
+  readonly showFor: (commit: ListedCommit, row: Element, returnFocus: HTMLElement) => void;
   /** The pointer left the row or the card. */
   readonly leave: () => void;
   readonly enterCard: () => void;
@@ -59,6 +63,11 @@ export function useHover(): Hover {
         show({ commit, anchor: row.getBoundingClientRect() });
       }, SHOW_DELAY_MS);
     },
+    showFor: (commit, row, returnFocus) => {
+      clearTimeout(showTimer.current);
+      clearTimeout(hideTimer.current);
+      show({ commit, anchor: row.getBoundingClientRect(), returnFocus });
+    },
     leave: () => {
       clearTimeout(showTimer.current);
       clearTimeout(hideTimer.current);
@@ -88,7 +97,7 @@ function SignatureLine({ signature: { name, email, date }, role }: { readonly si
 
 /** A commit's details in a card below its row, or above when there is more room; the card scrolls when too tall. */
 export function CommitHover({
-  target: { commit, anchor },
+  target: { commit, anchor, returnFocus },
   details: { author, committer, message, stats },
   onEnter,
   onLeave,
@@ -117,6 +126,13 @@ export function CommitHover({
     );
   }, [anchor]);
 
+  const placed = placement !== undefined;
+  useEffect(() => {
+    if (placed && returnFocus !== undefined) {
+      card.current?.focus();
+    }
+  }, [placed, returnFocus]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
@@ -134,6 +150,7 @@ export function CommitHover({
       class="hover"
       ref={card}
       role="tooltip"
+      tabIndex={-1}
       style={
         placement === undefined
           ? { visibility: 'hidden' }
@@ -141,6 +158,14 @@ export function CommitHover({
       }
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
+      // Holding focus, the card owns Escape: the view's Escape would also clear the search.
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          returnFocus?.focus();
+          onHide();
+        }
+      }}
     >
       <SignatureLine signature={author} />
       {committer !== undefined && <SignatureLine signature={committer} role={strings.committer} />}
