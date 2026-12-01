@@ -21,7 +21,7 @@ import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
-import { linkedRemote, reachesBeyond, readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
@@ -229,7 +229,8 @@ export class GraphSession {
       }
       case 'search': {
         const run: SearchRun = { id: request.id, matches: new Set(), running: undefined };
-        this.searchRun = run;
+        // The graph never loads the matches beyond its refs.
+        this.searchRun = request.allBranches ? undefined : run;
         const searching = this.search(request, run.matches);
         const settle = (): void => {
           run.running = undefined;
@@ -346,7 +347,7 @@ export class GraphSession {
     const { gitPath, repositoryRoot } = this.options;
     const refs = await readRefs(gitPath, repositoryRoot, signal);
     const drawn = selectRefs(refs, filter);
-    const revisions = logRevisions(drawn);
+    const revisions = revisionsOf(drawn);
     const log =
       revisions.length === 0
         ? undefined
@@ -446,7 +447,16 @@ export class GraphSession {
   /** Loads pages until the commit is loaded; resolves silently when the graph does not draw it. */
   private async showInGraph(hash: string): Promise<void> {
     const history = this.history;
-    while (history !== undefined && !history.signal.aborted) {
+    // A failed graph is posted as the empty state by `readPage`.
+    const graph = await history?.graph.catch(() => undefined);
+    if (history === undefined || graph === undefined) {
+      return;
+    }
+    const { gitPath, repositoryRoot } = this.options;
+    if (await reachesBeyond(gitPath, repositoryRoot, [hash], revisionsOf(graph.drawn), history.signal)) {
+      return;
+    }
+    while (!history.signal.aborted) {
       if (history.positions.has(hash)) {
         this.post({ type: 'revealCommit', hash });
         return;
@@ -519,13 +529,13 @@ export class GraphSession {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
       const drawn = selectRefs(refs, this.filter);
       const undrawn = refs.all.filter((ref) => !drawn.some((d) => d.id === ref.id));
-      canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, undrawn, drawn, signal));
+      canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
       this.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
       await searchHistory(compiled, {
         gitPath,
         repositoryRoot,
         // A detached HEAD is drawn but in no ref.
-        revisions: logRevisions(allBranches ? [...drawn, ...undrawn] : drawn),
+        revisions: revisionsOf(allBranches ? [...drawn, ...undrawn] : drawn),
         batchSize: pageSize,
         signal,
         onMatches: (rows) => {
@@ -567,11 +577,6 @@ function nearestMatch(
     }
   }
   return nearest;
-}
-
-/** What `git log --stdin` reads to walk the history of `drawn`; an unborn branch has none. */
-function logRevisions(drawn: readonly HistoryRef[]): string[] {
-  return drawn.flatMap((ref) => ref.revision ?? []);
 }
 
 /** Upstream `_getGraphColorMap`: current, upstream and base take their ref colours, other drawn refs their lane's. */

@@ -624,19 +624,35 @@ describe('GraphSession search', () => {
       expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: old });
     });
 
-    it('shows nothing for a commit the graph does not draw', async () => {
+    it('shows nothing for a commit the graph does not draw, loading no pages', async () => {
       await repo.commit('root');
       await repo.branch('other');
       await repo.checkout('other');
       const elsewhere = await repo.commit('elsewhere');
       await repo.checkout('main');
+      await repo.commit('one');
       start({ pageSize: 1 });
       await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
 
       await session.handle({ type: 'showInGraph', hash: elsewhere });
 
-      expect(graphSubjects()).toEqual(['root']);
+      expect(graphSubjects()).toEqual(['one']);
       expect(revealed()).toEqual([]);
+    });
+
+    it('jumps nowhere among the matches of a search of all branches, loading no pages', async () => {
+      await repo.commit('root');
+      await repo.branch('other');
+      await repo.checkout('other');
+      await repo.commit('needle on other');
+      await repo.checkout('main');
+      await repo.commit('one');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle', { allBranches: true });
+
+      expect(await jump(lastSearchId, 'next')).toBeUndefined();
+      expect(graphSubjects()).toEqual(['one']);
     });
 
     it('stops loading pages for a jump once git fails to load the graph', async () => {

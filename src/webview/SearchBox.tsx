@@ -4,7 +4,7 @@ import type { SearchInput } from '../protocol';
 import { formatNumber, strings } from './l10n';
 import { recallSearch, type Recall } from './searchRecall';
 import { describeSearchResults, type SearchResults } from './searchResults';
-import type { SearchMode } from './vscodeApi';
+import type { SearchMode } from './searchInput';
 
 interface SearchBoxProps {
   readonly input: SearchInput;
