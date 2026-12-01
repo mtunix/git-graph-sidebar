@@ -1,4 +1,5 @@
 import type { SearchResultRow } from '../protocol';
+import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import type { CompiledSearch, SearchCommit } from './searchQuery';
 
@@ -14,8 +15,8 @@ export interface SearchRunOptions {
   readonly onMatches: (rows: SearchResultRow[]) => void;
 }
 
-/** Hash, subject, body, author, committer, author name, author date; `readRecord` reads them by position. */
-const FIELDS = ['%H', '%s', '%b', '%an <%ae>', '%cn <%ce>', '%an', '%at'];
+/** Hash, subject, body, author, committer, refs, author name, author date; `readRecord` reads them by position. */
+const FIELDS = ['%H', '%s', '%b', '%an <%ae>', '%cn <%ce>', '%D', '%an', '%at'];
 
 /**
  * Streams the revisions' history, as limited by `logArgs`, through `matches`.
@@ -29,7 +30,7 @@ export async function searchHistory(
     return;
   }
   // Date order, not the graph's topo order, which reads the whole history before printing the first commit.
-  const args = ['-z', `--format=${FIELDS.join('%x00')}`, '--stdin', ...logArgs];
+  const args = ['-z', '--decorate=full', `--format=${FIELDS.join('%x00')}`, '--stdin', ...logArgs];
   const log = new GitFieldStream(gitPath, repositoryRoot, 'log', args, signal, revisions.join('\n'));
   const batchFields = FIELDS.length * batchSize;
   for (;;) {
@@ -52,12 +53,12 @@ export async function searchHistory(
 }
 
 /** What the query matches, and the row shown when it does. */
-function readRecord([hash = '', subject = '', body = '', author = '', committer = '', authorName = '', authorTime = '']: readonly string[]): {
+function readRecord([hash = '', subject = '', body = '', author = '', committer = '', refs = '', authorName = '', authorTime = '']: readonly string[]): {
   readonly commit: SearchCommit;
   readonly row: SearchResultRow;
 } {
   return {
     commit: { hash, subject, body: body.trimEnd(), author, committer },
-    row: { hash, subject, author: authorName, authorDate: Number(authorTime) * 1000 },
+    row: { hash, subject, refs: parseDecorations(refs), author: authorName, authorDate: Number(authorTime) * 1000 },
   };
 }

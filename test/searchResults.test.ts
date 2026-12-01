@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { SearchError, SearchResultsMessage } from '../src/protocol';
 import { appendSearchResults, describeSearchResults, type SearchResults } from '../src/webview/searchResults';
 
-const a = { hash: 'a'.repeat(40), subject: 'a', author: 'Ada', authorDate: 0 };
-const b = { hash: 'b'.repeat(40), subject: 'b', author: 'Bob', authorDate: 0 };
+const a = { hash: 'a'.repeat(40), subject: 'a', refs: [], author: 'Ada', authorDate: 0 };
+const b = { hash: 'b'.repeat(40), subject: 'b', refs: [], author: 'Bob', authorDate: 0 };
 const running: SearchResults = { id: 2, rows: [a], done: false, error: undefined, canSearchAllBranches: false };
 
 function message(patch: Partial<SearchResultsMessage>): SearchResultsMessage {

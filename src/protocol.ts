@@ -330,7 +330,7 @@ export interface CommitLinksMessage {
 }
 
 /** A Filter-mode search result: a flat row without lanes. */
-export type SearchResultRow = Pick<CommitRow, 'hash' | 'subject' | 'author' | 'authorDate'>;
+export type SearchResultRow = Omit<CommitRow, 'graph'>;
 
 /** Why a search failed: git's or the regular expression engine's own message, or a prefix given twice that git takes once. */
 export type SearchError = { readonly message: string } | { readonly repeatedPrefix: string };
