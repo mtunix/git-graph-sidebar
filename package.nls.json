@@ -3,6 +3,7 @@
   "view.graph.name": "Git Graph",
   "config.title": "Git Graph Sidebar",
   "config.pageSize.description": "Commits loaded per page as you scroll the graph.",
+  "config.showAuthorAndDate.description": "Show each commit's author and relative date, dimmed, at the end of its row.",
   "config.location.description": "Where the graph view lives. You can still drag it anywhere.",
   "config.location.scm": "In the Source Control view.",
   "config.location.activityBar": "In its own Activity Bar container, using the full sidebar height.",

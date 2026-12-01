@@ -28,6 +28,8 @@ export interface CommitOptions {
   readonly author?: Identity;
   readonly committer?: Identity;
   readonly date?: Date;
+  /** Defaults to the author date. */
+  readonly committerDate?: Date;
 }
 
 export interface TagOptions {
@@ -129,7 +131,7 @@ export class FixtureRepo {
     await Promise.all(this.tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   }
 
-  private env(options: Pick<CommitOptions, 'author' | 'committer' | 'date'>): NodeJS.ProcessEnv {
+  private env(options: Pick<CommitOptions, 'author' | 'committer' | 'date' | 'committerDate'>): NodeJS.ProcessEnv {
     const date = options.date === undefined ? `${String(FIXTURE_EPOCH_SECONDS + this.minutes++ * 60)} +0000` : options.date.toISOString();
     const author = options.author ?? DEFAULT_AUTHOR;
     const committer = options.committer ?? author;
@@ -140,7 +142,7 @@ export class FixtureRepo {
       GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_NAME: committer.name,
       GIT_COMMITTER_EMAIL: committer.email,
-      GIT_COMMITTER_DATE: date,
+      GIT_COMMITTER_DATE: options.committerDate?.toISOString() ?? date,
     };
   }
 }

@@ -7,6 +7,7 @@ import {
   type RefFilter,
   type WebviewMessage,
 } from '../protocol';
+import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
@@ -44,10 +45,11 @@ interface HistoryGraph {
   readonly layout: LaneLayout;
 }
 
-/** Hash, parents, subject, refs; `parseCommits` reads them by position. */
-const LOG_FIELDS = ['%H', '%P', '%s', '%D'];
+/** Hash, parents, subject, refs, author name, author date; `parseCommits` reads them by position. */
+const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
 
-/** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`. */
+/** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`,
+ * writes the clipboard through `copy`. */
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
@@ -59,6 +61,7 @@ export class GraphSession {
     private readonly options: GraphSessionOptions,
     private readonly post: (message: HostMessage) => void,
     private readonly openDiff: (diff: DiffRequest) => Promise<void>,
+    private readonly copy: (text: string) => Promise<void>,
   ) {
     this.filter = options.refFilter ?? 'auto';
   }
@@ -113,6 +116,16 @@ export class GraphSession {
         this.post({ type: 'commitFiles', hash: request.hash, files });
         return;
       }
+      case 'loadCommitDetails': {
+        const { gitPath, repositoryRoot } = this.options;
+        const { files } = await this.filesOf(request.hash);
+        const details = await readCommitDetails(gitPath, repositoryRoot, request.hash, files, this.lifetime.signal);
+        this.post({ type: 'commitDetails', hash: request.hash, details });
+        return;
+      }
+      case 'copyHash':
+        await this.copy(request.hash);
+        return;
       case 'openDiff': {
         const { hash, path, preview } = request;
         const { parent, files } = await this.filesOf(hash);
@@ -219,6 +232,8 @@ export class GraphSession {
         subject: viewModel.historyItem.subject,
         graph: toRowGraph(viewModel),
         refs: viewModel.historyItem.references,
+        author: viewModel.historyItem.author,
+        authorDate: viewModel.historyItem.authorDate,
       }),
     );
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
@@ -243,7 +258,12 @@ function graphColorMap(refs: RepositoryRefs, drawn: readonly HistoryRef[]): Map<
   return colorMap;
 }
 
-type Commit = ISCMHistoryItem & { readonly subject: string; readonly references: readonly CommitRef[] };
+type Commit = ISCMHistoryItem & {
+  readonly subject: string;
+  readonly references: readonly CommitRef[];
+  readonly author: string;
+  readonly authorDate: number;
+};
 
 function parseCommits(fields: readonly string[]): Commit[] {
   const commits: Commit[] = [];
@@ -254,6 +274,8 @@ function parseCommits(fields: readonly string[]): Commit[] {
       parentIds: parents === '' ? [] : parents.split(' '),
       subject: fields[i + 2] ?? '',
       references: parseDecorations(fields[i + 3] ?? ''),
+      author: fields[i + 4] ?? '',
+      authorDate: Number(fields[i + 5]) * 1000,
     });
   }
   return commits;

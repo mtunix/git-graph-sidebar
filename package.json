@@ -46,6 +46,11 @@
           "minimum": 1,
           "markdownDescription": "%config.pageSize.description%"
         },
+        "gitGraphSidebar.showAuthorAndDate": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%config.showAuthorAndDate.description%"
+        },
         "gitGraphSidebar.location": {
           "type": "string",
           "enum": [

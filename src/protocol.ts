@@ -7,6 +7,9 @@ export interface CommitRow {
   readonly graph: RowGraph;
   /** In badge order. */
   readonly refs: readonly CommitRef[];
+  readonly author: string;
+  /** Epoch milliseconds. */
+  readonly authorDate: number;
 }
 
 /** A branch or tag pointing at a commit. */
@@ -71,6 +74,25 @@ export interface FileChange {
   readonly lines?: { readonly added: number; readonly removed: number };
 }
 
+/** Who wrote or committed a commit, and when. */
+export interface Signature {
+  readonly name: string;
+  readonly email: string;
+  /** Epoch milliseconds. */
+  readonly date: number;
+}
+
+/** What a commit's hover card shows beyond its row. */
+export interface CommitDetails {
+  readonly author: Signature;
+  /** Absent when name and email are the author's. */
+  readonly committer?: Signature;
+  /** Subject and body as written. */
+  readonly message: string;
+  /** Against the first parent, like the commit's file list; binary files add no lines. */
+  readonly stats: { readonly files: number; readonly added: number; readonly removed: number };
+}
+
 /** Webview → host: the webview is mounted and needs the current state. */
 export interface ReadyMessage {
   readonly type: 'ready';
@@ -105,7 +127,26 @@ export interface SetRefFilterMessage {
   readonly filter: RefFilter;
 }
 
-export type WebviewMessage = ReadyMessage | LoadNextPageMessage | ExpandCommitMessage | OpenDiffMessage | SetRefFilterMessage;
+/** Webview → host: needs the hover details of a commit. */
+export interface LoadCommitDetailsMessage {
+  readonly type: 'loadCommitDetails';
+  readonly hash: string;
+}
+
+/** Webview → host: put a commit's full hash on the clipboard. */
+export interface CopyHashMessage {
+  readonly type: 'copyHash';
+  readonly hash: string;
+}
+
+export type WebviewMessage =
+  | ReadyMessage
+  | LoadNextPageMessage
+  | ExpandCommitMessage
+  | OpenDiffMessage
+  | SetRefFilterMessage
+  | LoadCommitDetailsMessage
+  | CopyHashMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -126,7 +167,24 @@ export interface CommitFilesMessage {
   readonly files: readonly FileChange[];
 }
 
-export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage;
+/** Host → webview: the hover details of a commit. */
+export interface CommitDetailsMessage {
+  readonly type: 'commitDetails';
+  readonly hash: string;
+  readonly details: CommitDetails;
+}
+
+/** Host → webview: the `gitGraphSidebar.*` settings the webview renders by; sent on `ready` and on every change. */
+export interface SettingsMessage {
+  readonly type: 'settings';
+  readonly showAuthorAndDate: boolean;
+}
+
+export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage;
+
+/** UI strings the host localises with `vscode.l10n` and embeds in the webview's HTML; `{0}`… are filled in the webview. */
+export const WEBVIEW_STRING_KEYS = ['copyHash', 'committer', 'oneFileChanged', 'filesChanged'] as const;
+export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 
 /** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
 export function isObjectName(value: unknown): value is string {
@@ -143,6 +201,12 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     }
     if (value.type === 'expandCommit' && 'hash' in value && isObjectName(value.hash)) {
       return { type: 'expandCommit', hash: value.hash };
+    }
+    if (value.type === 'loadCommitDetails' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'loadCommitDetails', hash: value.hash };
+    }
+    if (value.type === 'copyHash' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'copyHash', hash: value.hash };
     }
     if (
       value.type === 'openDiff' &&
