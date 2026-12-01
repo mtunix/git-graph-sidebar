@@ -111,6 +111,47 @@ async function clickingAFileOpensAPreviewDiff(repo: FixtureRepo): Promise<void> 
   }
 }
 
+function subjectListed(subject: string): string {
+  return `[...view.querySelectorAll('.subject')].some((s) => s.textContent === ${JSON.stringify(subject)})`;
+}
+
+async function viewShowsNoRepositoryUntilOneOpens(repo: FixtureRepo): Promise<void> {
+  await repo.commit('first');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  await viewReaches("view.querySelector('.empty-state')?.textContent === 'No Git repository is open.'", 'no-repository state not shown');
+
+  await openInGit(repo);
+
+  await viewReaches(subjectListed('first'), 'commits not listed once the repository opened');
+}
+
+// The picker lists Auto, a separator, then repositories in opening order; quick input navigation skips the separator.
+async function thePickerSwitchesTheRepository(): Promise<void> {
+  const other = await FixtureRepo.create();
+  try {
+    await other.commit('in the other repository');
+    await openInGit(other);
+    assert.ok(await waitFor(() => paneHasAction('Git Graph', 'Repository')), 'Repository action not shown with two repositories');
+
+    await pickRepositoryAt(2);
+
+    await viewReaches(subjectListed('in the other repository'), 'picked repository not shown');
+  } finally {
+    await pickRepositoryAt(-2);
+    await other.dispose();
+  }
+}
+
+/** Accepts the picker item `steps` below (negative: above) the active one, which is the picked repository or Auto. */
+async function pickRepositoryAt(steps: number): Promise<void> {
+  void vscode.commands.executeCommand('gitGraphSidebar.selectRepository');
+  assert.ok(await waitFor(async () => (await evaluate("document.querySelector('.quick-input-widget')?.style.display")) === ''), 'picker not shown');
+  for (let i = 0; i < Math.abs(steps); i++) {
+    await vscode.commands.executeCommand(steps > 0 ? 'workbench.action.quickOpenSelectNext' : 'workbench.action.quickOpenSelectPrevious');
+  }
+  await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+}
+
 async function viewReaches(condition: string, message: string): Promise<void> {
   let failure = '';
   for (let tries = 0; tries < 40; tries++) {
@@ -381,14 +422,15 @@ async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
 export async function run(): Promise<void> {
   await viewIsShownInSourceControlByDefault();
   await viewMovesWithTheLocationSetting();
-  // The launch opens no folder, so the views resolved above wait for the first repository built-in Git opens: this one.
+  // The launch opens no folder, so the view shows the first repository built-in Git opens: this one.
   const viewRepo = await FixtureRepo.create();
   try {
-    await openInGit(viewRepo);
+    await viewShowsNoRepositoryUntilOneOpens(viewRepo);
     await clickingAFileOpensAPreviewDiff(viewRepo);
     await f7InTheSidebarStartsTheReview(viewRepo);
     await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
+    await thePickerSwitchesTheRepository();
   } finally {
     await viewRepo.dispose();
   }

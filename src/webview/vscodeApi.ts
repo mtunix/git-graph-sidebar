@@ -1,3 +1,4 @@
+import { readDataBlock } from './dataBlock';
 import { isSearchInput, type SearchInput, type WebviewMessage } from '../protocol';
 
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
@@ -34,18 +35,26 @@ function isWebviewState(value: unknown): value is WebviewState {
   );
 }
 
+/** The repository the host rendered the page for; absent while it shows none. */
+function pageRepository(): string | undefined {
+  const value = readDataBlock('repository');
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** State saved for another repository reads as none. */
 export function getVsCodeApi(): VsCodeApi {
   const api = acquireVsCodeApi();
+  const repository = pageRepository();
   return {
     postMessage: (message) => {
       api.postMessage(message);
     },
     getState: () => {
       const state = api.getState();
-      return isWebviewState(state) ? state : undefined;
+      return isWebviewState(state) && 'repository' in state && state.repository === repository ? state : undefined;
     },
     setState: (state) => {
-      api.setState(state);
+      api.setState({ ...state, repository });
     },
   };
 }

@@ -95,6 +95,12 @@
     },
     "commands": [
       {
+        "command": "gitGraphSidebar.selectRepository",
+        "title": "%command.selectRepository%",
+        "category": "%command.category%",
+        "icon": "$(repo)"
+      },
+      {
         "command": "gitGraphSidebar.selectRefFilter",
         "title": "%command.selectRefFilter%",
         "category": "%command.category%",
@@ -175,6 +181,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "gitGraphSidebar.selectRepository",
+          "when": "(view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph) && gitOpenRepositoryCount > 1",
+          "group": "navigation@0"
+        },
+        {
           "command": "gitGraphSidebar.selectRefFilter",
           "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
           "group": "navigation@1"
@@ -213,6 +224,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "gitGraphSidebar.selectRepository",
+          "when": "false"
+        },
         {
           "command": "gitGraphSidebar.selectRefFilter",
           "when": "false"
