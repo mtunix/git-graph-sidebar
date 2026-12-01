@@ -22,11 +22,11 @@ import { changesTitle, rowLabel } from './rowLabel';
 import { flattenResults, flattenRows, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
 import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
-import { narrowWhenCleared } from './searchInput';
+import { narrowWhenCleared, searchedInput, type SearchMode } from './searchInput';
 import { appendSearchResults, type SearchResults } from './searchResults';
 import { treeKeyAction } from './treeKeys';
 import { VirtualList, virtualRowId } from './VirtualList';
-import type { SearchMode, VsCodeApi, WebviewState } from './vscodeApi';
+import type { VsCodeApi, WebviewState } from './vscodeApi';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -139,6 +139,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     };
   }, [vscode]);
 
+  const searched = useMemo(() => searchedInput(search, searchMode), [search, searchMode]);
   // A restored search runs at once; typing waits for a pause. Text without terms still goes out: it cancels the search.
   const restoredSearch = useRef(true);
   useEffect(() => {
@@ -146,7 +147,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     setResults({ id, rows: [], done: !searching, error: undefined, canSearchAllBranches: false });
     const send = (): void => {
       flushSearch.current = undefined;
-      vscode.postMessage({ type: 'search', id, ...search });
+      vscode.postMessage({ type: 'search', id, ...searched });
     };
     if (restoredSearch.current) {
       restoredSearch.current = false;
@@ -164,7 +165,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       clearTimeout(timer);
       flushSearch.current = undefined;
     };
-  }, [vscode, search, searching, historyVersion]);
+  }, [vscode, searched, searching, historyVersion]);
 
   // Only listed commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {

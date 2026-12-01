@@ -1,8 +1,6 @@
 import { readDataBlock } from './dataBlock';
 import { isSearchInput, type SearchInput, type TreeFocusMessage, type WebviewMessage } from '../protocol';
-
-/** Filter lists only the matches; Highlight marks them in the graph. */
-export type SearchMode = 'filter' | 'highlight';
+import type { SearchMode } from './searchInput';
 
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
 export interface WebviewState {

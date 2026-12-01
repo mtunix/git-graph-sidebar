@@ -165,19 +165,23 @@ export async function readMergeBase(gitPath: string, cwd: string, refs: Reposito
   }
 }
 
-/** Whether the history of `refs` holds a commit the history of `others` lacks. */
+/** What `git log --stdin` reads to walk the history of `refs`; an unborn branch has none. */
+export function revisionsOf(refs: readonly HistoryRef[]): string[] {
+  return refs.flatMap((ref) => ref.revision ?? []);
+}
+
+/** Whether the history of `revisions` holds a commit the history of `others` lacks. */
 export async function reachesBeyond(
   gitPath: string,
   cwd: string,
-  refs: readonly HistoryRef[],
-  others: readonly HistoryRef[],
+  revisions: readonly string[],
+  others: readonly string[],
   signal: AbortSignal,
 ): Promise<boolean> {
-  const revisions = refs.flatMap((ref) => ref.revision ?? []);
   if (revisions.length === 0) {
     return false;
   }
-  const input = [...revisions, '--not', ...others.flatMap((ref) => ref.revision ?? [])].join('\n');
+  const input = [...revisions, '--not', ...others].join('\n');
   return (await runGit(gitPath, cwd, 'rev-list', ['--max-count=1', '--stdin'], signal, input)).trim() !== '';
 }
 
