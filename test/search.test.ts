@@ -3,7 +3,14 @@ import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
-import { PROTOCOL_VERSION, type HostMessage, type RefFilter, type SearchMessage, type SearchResultsMessage } from '../src/protocol';
+import {
+  PROTOCOL_VERSION,
+  type HostMessage,
+  type JumpToMatchMessage,
+  type RefFilter,
+  type SearchMessage,
+  type SearchResultsMessage,
+} from '../src/protocol';
 import { FIXTURE_EPOCH_SECONDS, FixtureRepo } from './fixture';
 
 type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex'>>;
@@ -438,5 +445,167 @@ describe('GraphSession search', () => {
     await searching;
 
     expect(resultsOf(message.id)).toEqual([{ type: 'searchResults', id: message.id, rows: [], done: false }]);
+  });
+
+  describe('Highlight mode', () => {
+    /** Graph order: what `rows` and `appendRows` posted so far. */
+    function graphSubjects(): string[] {
+      return messages.flatMap((m) => (m.type === 'rows' || m.type === 'appendRows' ? m.rows.flatMap((row) => ('subject' in row ? [row.subject] : [])) : []));
+    }
+
+    function revealed(): string[] {
+      return messages.flatMap((m) => (m.type === 'revealCommit' ? [m.hash] : []));
+    }
+
+    async function jump(id: number, direction: JumpToMatchMessage['direction'], from?: string): Promise<string | undefined> {
+      const before = revealed().length;
+      await session.handle({ type: 'jumpToMatch', id, direction, ...(from === undefined ? {} : { from }) });
+      const after = revealed();
+      return after.length > before ? after.at(-1) : undefined;
+    }
+
+    it('loads pages until the next match is reached, posting its row before revealing it', async () => {
+      const needle = await repo.commit('needle');
+      await repo.commit('one');
+      await repo.commit('two');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      const search = searchMessage('needle');
+      await session.handle(search);
+
+      expect(await jump(search.id, 'next')).toBe(needle);
+      expect(graphSubjects()).toEqual(['two', 'one', 'needle']);
+      expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: needle });
+    });
+
+    it('wraps from the first match back to the last, loading the pages up to it', async () => {
+      const oldest = await repo.commit('needle old');
+      await repo.commit('one');
+      const newest = await repo.commit('needle new');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+
+      expect(await jump(lastSearchId, 'previous', newest)).toBe(oldest);
+      expect(graphSubjects()).toEqual(['needle new', 'one', 'needle old']);
+    });
+
+    it('wraps without loading more pages once every match is loaded', async () => {
+      await repo.commit('one');
+      await repo.commit('two');
+      const needle = await repo.commit('needle');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+
+      expect(await jump(lastSearchId, 'next', needle)).toBe(needle);
+      expect(graphSubjects()).toEqual(['needle']);
+    });
+
+    it('waits for a running search before wrapping, then jumps to the match it found', async () => {
+      const needle = await repo.commit('needle');
+      start();
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      const search = searchMessage('needle');
+
+      const searching = session.handle(search);
+      expect(await jump(search.id, 'next')).toBe(needle);
+      await searching;
+    });
+
+    it('drops a jump of a superseded search', async () => {
+      await repo.commit('needle');
+      start();
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+      const superseded = lastSearchId;
+      await found('needle');
+
+      expect(await jump(superseded, 'next')).toBeUndefined();
+    });
+
+    it('stops loading pages for a jump once the session is disposed', async () => {
+      await repo.commit('needle');
+      await repo.commit('one');
+      await repo.commit('two');
+      let jumping = false;
+      start({
+        pageSize: 1,
+        onPost: (message) => {
+          if (jumping && message.type === 'appendRows') {
+            session.dispose();
+          }
+        },
+      });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+      jumping = true;
+
+      expect(await jump(lastSearchId, 'next')).toBeUndefined();
+      expect(graphSubjects()).toEqual(['two', 'one']);
+    });
+
+    it('shows a commit in the graph, loading the pages up to it', async () => {
+      const old = await repo.commit('old');
+      await repo.commit('one');
+      await repo.commit('two');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+
+      await session.handle({ type: 'showInGraph', hash: old });
+
+      expect(graphSubjects()).toEqual(['two', 'one', 'old']);
+      expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: old });
+    });
+
+    it('shows nothing for a commit the graph does not draw', async () => {
+      await repo.commit('root');
+      await repo.branch('other');
+      await repo.checkout('other');
+      const elsewhere = await repo.commit('elsewhere');
+      await repo.checkout('main');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+
+      await session.handle({ type: 'showInGraph', hash: elsewhere });
+
+      expect(graphSubjects()).toEqual(['root']);
+      expect(revealed()).toEqual([]);
+    });
+
+    it('stops loading pages for a jump once git fails to load the graph', async () => {
+      await repo.commit('needle');
+      const git = await gatedGit('case " $* " in *" --topo-order "*) echo boom >&2; exit 1 ;; esac\nexec git "$@"');
+      start({ gitPath: git.path });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+
+      expect(await jump(lastSearchId, 'next')).toBeUndefined();
+      expect(messages.filter((m) => m.type === 'emptyState')).toHaveLength(1);
+    });
+
+    it('highlights the search matches, visiting them in graph order, not search order, and wrapping around', async () => {
+      await repo.commit('root');
+      await repo.branch('feature');
+      const m1 = await repo.commit('needle m1');
+      await repo.checkout('feature');
+      const f1 = await repo.commit('needle f1');
+      await repo.checkout('main');
+      const m2 = await repo.commit('needle m2');
+      await repo.merge('merge feature', 'feature');
+      start();
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      expect(await found('needle')).toEqual(['needle m2', 'needle f1', 'needle m1']);
+      const id = lastSearchId;
+
+      expect(graphSubjects()).toEqual(['merge feature', 'needle f1', 'needle m2', 'needle m1', 'root']);
+      expect(await jump(id, 'next')).toBe(f1);
+      expect(await jump(id, 'next', f1)).toBe(m2);
+      expect(await jump(id, 'next', m2)).toBe(m1);
+      expect(await jump(id, 'next', m1)).toBe(f1);
+      expect(await jump(id, 'previous', f1)).toBe(m1);
+      expect(await jump(id, 'previous', m1)).toBe(m2);
+      expect(await jump(id, 'previous')).toBe(m1);
+    });
   });
 });

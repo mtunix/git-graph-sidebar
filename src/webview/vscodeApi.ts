@@ -1,12 +1,17 @@
 import { readDataBlock } from './dataBlock';
 import { isSearchInput, type SearchInput, type WebviewMessage } from '../protocol';
 
+/** Filter lists only the matches; Highlight marks them in the graph. */
+export type SearchMode = 'filter' | 'highlight';
+
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
 export interface WebviewState {
   readonly scrollTop: number;
   /** Hashes of expanded commits. */
   readonly expanded: readonly string[];
   readonly search: SearchInput;
+  /** Absent: Filter. */
+  readonly searchMode?: SearchMode;
 }
 
 export interface VsCodeApi {
@@ -31,7 +36,8 @@ function isWebviewState(value: unknown): value is WebviewState {
     Array.isArray(value.expanded) &&
     value.expanded.every((hash) => typeof hash === 'string') &&
     'search' in value &&
-    isSearchInput(value.search)
+    isSearchInput(value.search) &&
+    (!('searchMode' in value) || value.searchMode === 'filter' || value.searchMode === 'highlight')
   );
 }
 

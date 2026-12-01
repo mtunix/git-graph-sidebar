@@ -17,3 +17,12 @@ export function rowWindow(scrollTop: number, viewportHeight: number, rowHeight: 
     rowsBelow: rowCount - pastLastVisible,
   };
 }
+
+/** Where a fixed-height list scrolls to show row `index`: unchanged when the row is in full view, else centred. */
+export function revealScrollTop(index: number, scrollTop: number, viewportHeight: number, rowHeight: number): number {
+  const top = index * rowHeight;
+  if (top >= scrollTop && top + rowHeight <= scrollTop + viewportHeight) {
+    return scrollTop;
+  }
+  return Math.max(0, top - (viewportHeight - rowHeight) / 2);
+}

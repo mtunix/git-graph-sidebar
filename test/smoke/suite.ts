@@ -211,6 +211,36 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Types into the search box and presses Enter the way the input's own events reach the view.
+async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promise<void> {
+  const input = "view.querySelector('.search-field input')";
+  const typeSearch = (text: string): Promise<unknown> =>
+    evaluateInView(`(i => { i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })(${input})`);
+  const filterToggle = `view.querySelector('.search-toggle[title="Filter"]')`;
+  try {
+    await repo.commit('needle old');
+    await repo.commit('between');
+    await repo.commit('needle new');
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await viewReaches(subjectListed('needle new'), 'commit not listed');
+    await typeSearch('needle');
+    const result = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'needle old')?.parentElement";
+    await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result} !== undefined`, 'results not listed');
+
+    await evaluateInView(`${result}.querySelector('.row-action').click()`);
+
+    const currentMatch = "view.querySelector('.row.current-match .subject')?.textContent";
+    await viewReaches(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${currentMatch} === 'needle old'`, 'result not shown in graph');
+    await viewReaches(`view.querySelectorAll('.row.match').length === 2 && ${subjectListed('between')}`, 'graph not highlighting matches');
+    await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    await viewReaches(`${currentMatch} === 'needle new'`, 'Enter did not wrap to the first match');
+  } finally {
+    await evaluateInView(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${filterToggle}.click()`);
+    await typeSearch('');
+  }
+}
+
 // Global state outlives the run, so the test sets each layout through its command.
 async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<void> {
   try {
@@ -430,6 +460,7 @@ export async function run(): Promise<void> {
     await f7InTheSidebarStartsTheReview(viewRepo);
     await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
+    await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await thePickerSwitchesTheRepository();
   } finally {
     await viewRepo.dispose();

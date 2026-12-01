@@ -190,6 +190,45 @@ body {
   background-color: var(--vscode-list-inactiveSelectionBackground);
 }
 
+/* Highlight mode's matches, coloured like the editor's find matches. */
+.row.match {
+  background-color: var(--vscode-editor-findMatchHighlightBackground);
+  outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
+  outline-offset: -1px;
+}
+
+.row.current-match {
+  background-color: var(--vscode-editor-findMatchBackground);
+  outline-color: var(--vscode-editor-findMatchBorder, transparent);
+}
+
+/* Like the SCM views' inline actions. */
+.row-action {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.row:hover > .row-action,
+.row-action:focus-visible {
+  opacity: 1;
+}
+
+.row-action:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.row-action:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
 /*---------------------------------------------------------------------------------------------
  *  Graph rules below: Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See ThirdPartyNotices.txt in the project root for license information.

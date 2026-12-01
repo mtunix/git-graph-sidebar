@@ -2,15 +2,19 @@ import type { JSX } from 'preact';
 import type { SearchInput } from '../protocol';
 import { formatNumber, strings } from './l10n';
 import { describeSearchResults, type SearchResults } from './searchResults';
+import type { SearchMode } from './vscodeApi';
 
 interface SearchBoxProps {
   readonly input: SearchInput;
   /** Absent while no search is active. */
   readonly results: SearchResults | undefined;
   readonly onInput: (input: SearchInput) => void;
+  readonly mode: SearchMode;
+  readonly onModeChange: (mode: SearchMode) => void;
+  readonly onKeyDown: (event: KeyboardEvent) => void;
 }
 
-export function SearchBox({ input, results, onInput }: SearchBoxProps): JSX.Element {
+export function SearchBox({ input, results, onInput, mode, onModeChange, onKeyDown }: SearchBoxProps): JSX.Element {
   return (
     <div class="search">
       <div class={results?.error === undefined ? 'search-field' : 'search-field invalid'}>
@@ -24,6 +28,7 @@ export function SearchBox({ input, results, onInput }: SearchBoxProps): JSX.Elem
           onInput={(event) => {
             onInput({ ...input, text: event.currentTarget.value });
           }}
+          onKeyDown={onKeyDown}
         />
         <Toggle
           label={strings.matchCase}
@@ -39,6 +44,14 @@ export function SearchBox({ input, results, onInput }: SearchBoxProps): JSX.Elem
           pressed={input.regex}
           onToggle={(regex) => {
             onInput({ ...input, regex });
+          }}
+        />
+        <Toggle
+          label={strings.filterResults}
+          icon="list-filter"
+          pressed={mode === 'filter'}
+          onToggle={(filter) => {
+            onModeChange(filter ? 'filter' : 'highlight');
           }}
         />
       </div>

@@ -204,6 +204,21 @@ export interface SearchMessage extends SearchInput {
   readonly id: number;
 }
 
+/** Webview → host: Enter / Shift+Enter in Highlight mode; reveals the match of search `id` after or before `from` in
+ * graph order, from the top without `from`, wrapping around. */
+export interface JumpToMatchMessage {
+  readonly type: 'jumpToMatch';
+  readonly id: number;
+  readonly direction: 'next' | 'previous';
+  readonly from?: string;
+}
+
+/** Webview → host: Show in Graph on a Filter-mode result; reveals the commit in the graph. */
+export interface ShowInGraphMessage {
+  readonly type: 'showInGraph';
+  readonly hash: string;
+}
+
 /** Host → session: the Refresh button; reloads the history. */
 export interface RefreshMessage {
   readonly type: 'refresh';
@@ -229,6 +244,8 @@ export type WebviewMessage =
   | CopyPathMessage
   | OpenCommitOnRemoteMessage
   | SearchMessage
+  | JumpToMatchMessage
+  | ShowInGraphMessage
   | RefreshMessage
   | RepositoryChangedMessage;
 
@@ -315,6 +332,12 @@ export interface SearchResultsMessage {
   readonly error?: SearchError;
 }
 
+/** Host → webview: scroll to a commit; its row was posted before. */
+export interface RevealCommitMessage {
+  readonly type: 'revealCommit';
+  readonly hash: string;
+}
+
 export type HostMessage =
   | RowsMessage
   | AppendRowsMessage
@@ -324,7 +347,8 @@ export type HostMessage =
   | ReviewFileMessage
   | CommitLinksMessage
   | SearchResultsMessage
-  | EmptyStateMessage;
+  | EmptyStateMessage
+  | RevealCommitMessage;
 
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
  * menu items whose `when` names its `webviewSection`. */
@@ -371,6 +395,8 @@ export const WEBVIEW_STRING_KEYS = [
   'noCommits',
   'gitFailed',
   'repeatedSearchPrefix',
+  'filterResults',
+  'showInGraph',
 ] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 
@@ -437,6 +463,23 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
       if (typeof value.path === 'string') {
         return { type: 'startReview', hash: value.hash, path: value.path };
       }
+    }
+    if (
+      value.type === 'jumpToMatch' &&
+      'id' in value &&
+      typeof value.id === 'number' &&
+      'direction' in value &&
+      (value.direction === 'next' || value.direction === 'previous')
+    ) {
+      if (!('from' in value)) {
+        return { type: 'jumpToMatch', id: value.id, direction: value.direction };
+      }
+      if (isObjectName(value.from)) {
+        return { type: 'jumpToMatch', id: value.id, direction: value.direction, from: value.from };
+      }
+    }
+    if (value.type === 'showInGraph' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'showInGraph', hash: value.hash };
     }
     if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && isSearchInput(value)) {
       return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex };

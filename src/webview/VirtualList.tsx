@@ -1,6 +1,6 @@
 import { Fragment, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { rowWindow } from './rowWindow';
+import { revealScrollTop, rowWindow } from './rowWindow';
 
 const OVERSCAN_ROWS = 10;
 /** Rows left below the viewport when the next page is requested. */
@@ -17,6 +17,8 @@ export interface VirtualListProps<T> {
   /** Applied whenever items change until the user scrolls: later pages extend the reach, restored file rows shift it. */
   readonly restoreScrollTop: number | undefined;
   readonly onScroll: (scrollTop: number) => void;
+  /** Each new object scrolls the item with this key into view, ending any restore. */
+  readonly reveal?: { readonly key: string } | undefined;
 }
 
 /** A scrolling list that renders only the rows in view, each `rowHeight` tall. */
@@ -28,6 +30,7 @@ export function VirtualList<T>({
   onNearEnd,
   restoreScrollTop,
   onScroll,
+  reveal,
 }: VirtualListProps<T>): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -65,6 +68,19 @@ export function VirtualList<T>({
     restoredTo.current = element.scrollTop;
     setScrollTop(element.scrollTop);
   }, [items]);
+
+  // Only a reveal made while mounted scrolls: later pages must not pull the view back, nor a remount skip the restore.
+  const revealedAtMount = useRef(reveal);
+  useLayoutEffect(() => {
+    const element = container.current;
+    const index = reveal === undefined ? -1 : items.findIndex((item) => itemKey(item) === reveal.key);
+    if (element === null || index < 0 || reveal === revealedAtMount.current) {
+      return;
+    }
+    pendingRestore.current = undefined;
+    element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight);
+    setScrollTop(element.scrollTop);
+  }, [reveal]);
 
   const { start, end, rowsBelow } = rowWindow(scrollTop, viewportHeight, rowHeight, items.length, OVERSCAN_ROWS);
 
