@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PROTOCOL_VERSION, type CommitRow, type HostMessage } from '../protocol';
+import { Graph } from './Graph';
 import type { VsCodeApi } from './vscodeApi';
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
@@ -37,7 +38,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     >
       {rows.map((row) => (
         <li class="row" key={row.hash}>
-          {row.subject}
+          <Graph graph={row.graph} />
+          <span class="subject">{row.subject}</span>
         </li>
       ))}
     </ul>

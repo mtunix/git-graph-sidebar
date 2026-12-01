@@ -1,5 +1,6 @@
-import { parseWebviewMessage, type CommitRow, type HostMessage } from '../protocol';
+import { parseWebviewMessage, type HostMessage } from '../protocol';
 import { runGit } from './git';
+import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -37,7 +38,7 @@ export class GraphSession {
         gitPath,
         repositoryRoot,
         'log',
-        ['-z', '--format=%H%x00%s', `--max-count=${String(pageSize)}`, 'HEAD', '--'],
+        ['-z', '--topo-order', '--format=%H%x00%P%x00%s', `--max-count=${String(pageSize)}`, 'HEAD', '--'],
         this.abort.signal,
       );
     } catch (error) {
@@ -46,16 +47,27 @@ export class GraphSession {
       }
       throw error;
     }
-    this.post({ type: 'rows', rows: parseRows(output) });
+    const viewModels = new LaneLayout().append(parseCommits(output));
+    this.post({
+      type: 'rows',
+      rows: viewModels.map((viewModel) => ({
+        hash: viewModel.historyItem.id,
+        subject: viewModel.historyItem.subject,
+        graph: toRowGraph(viewModel),
+      })),
+    });
   }
 }
 
-/** Every field of `-z --format=%H%x00%s` output ends in NUL. */
-function parseRows(output: string): CommitRow[] {
+type Commit = ISCMHistoryItem & { readonly subject: string };
+
+/** Every field of `-z --format=%H%x00%P%x00%s` output ends in NUL. */
+function parseCommits(output: string): Commit[] {
   const fields = output.split('\0');
-  const rows: CommitRow[] = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    rows.push({ hash: fields[i] ?? '', subject: fields[i + 1] ?? '' });
+  const commits: Commit[] = [];
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const parents = fields[i + 1] ?? '';
+    commits.push({ id: fields[i] ?? '', parentIds: parents === '' ? [] : parents.split(' '), subject: fields[i + 2] ?? '' });
   }
-  return rows;
+  return commits;
 }

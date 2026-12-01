@@ -22,12 +22,52 @@ body {
 }
 
 .row {
+  display: flex;
+  align-items: center;
   height: 22px;
   line-height: 22px;
   padding: 0 8px;
+}
+
+.subject {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/*---------------------------------------------------------------------------------------------
+ *  Graph rules below: Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See ThirdPartyNotices.txt in the project root for license information.
+ *  Ported from microsoft/vscode 1.148.0 scm.css: the node's background-coloured ring, hollow HEAD/incoming/outgoing
+ *  centres, hover colours.
+ *--------------------------------------------------------------------------------------------*/
+.graph {
+  flex-shrink: 0;
+}
+
+.graph > circle {
+  stroke: var(--vscode-sideBar-background);
+}
+
+.graph-HEAD > circle:last-child,
+.graph-incoming-changes > circle:last-child,
+.graph-outgoing-changes > circle:last-child {
+  fill: var(--vscode-sideBar-background);
+}
+
+.row:hover .graph-HEAD > circle:last-child,
+.row:hover .graph-incoming-changes > circle:last-child,
+.row:hover .graph-outgoing-changes > circle:last-child {
+  fill: var(--vscode-list-hoverBackground);
+}
+
+.row:hover .graph > circle:first-of-type {
+  stroke: transparent;
+}
+
+.row:hover .graph > circle:nth-of-type(2) {
+  stroke: var(--vscode-list-hoverBackground);
 }
 
 .row:hover {
