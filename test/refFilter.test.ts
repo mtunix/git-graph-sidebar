@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { GraphSession } from '../src/core/graphSession';
+import type { GraphSession } from '../src/core/graphSession';
 import { GraphColor, PROTOCOL_VERSION, type CommitRow, type HostMessage, type RefFilter } from '../src/protocol';
 import { FixtureRepo } from './fixture';
+import { startSession } from './session';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 
@@ -11,16 +12,7 @@ describe('GraphSession ref filter', () => {
   let messages: HostMessage[];
 
   function start(refFilter?: RefFilter, pageSize = 200): void {
-    messages = [];
-    session = new GraphSession(
-      { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
-      (message) => messages.push(message),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-    );
+    ({ session, messages } = startSession({ repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter }));
   }
 
   function rows(): (readonly CommitRow[])[] {
