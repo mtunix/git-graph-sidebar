@@ -18,6 +18,9 @@
   "extensionDependencies": [
     "vscode.git"
   ],
+  "activationEvents": [
+    "onFileSystem:git-graph-sidebar"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "views": {

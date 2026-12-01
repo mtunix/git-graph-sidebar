@@ -46,6 +46,10 @@ body {
   flex-shrink: 0;
 }
 
+.row.expanded .graph > path:last-of-type {
+  stroke-width: 3px;
+}
+
 .graph > circle {
   stroke: var(--vscode-sideBar-background);
 }
@@ -73,4 +77,47 @@ body {
 .row:hover {
   color: var(--vscode-list-hoverForeground);
   background-color: var(--vscode-list-hoverBackground);
+}
+
+.file > .name,
+.file > .description {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.file > .name {
+  margin-left: 4px;
+}
+
+/* Zero basis: the directory takes only the room the name leaves. */
+.file > .description {
+  flex: 1 1 0;
+  margin-left: 0.5em;
+  font-size: 0.9em;
+  opacity: 0.7;
+}
+
+.file > .status {
+  flex-shrink: 0;
+  margin: 0 3px 0 4px;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.status-A {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+
+.status-M {
+  color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+
+.status-D {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+
+.status-R {
+  color: var(--vscode-gitDecoration-renamedResourceForeground);
 }
