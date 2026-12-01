@@ -4,8 +4,10 @@ import { DEFAULT_PAGE_SIZE, GraphSession, type FileView } from '../core/graphSes
 import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
 import {
+  fileLayoutOf,
   isRefFilter,
   parseRowMenuCommand,
+  type FileLayout,
   type RefFilter,
   type RefreshMessage,
   type RepositoryChangedMessage,
@@ -39,6 +41,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly workspaceState: vscode.Memento,
+    private readonly globalState: vscode.Memento,
     private readonly log: vscode.LogOutputChannel,
     private readonly review: ReviewController,
   ) {}
@@ -58,14 +61,9 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.onDidReceiveMessage((message: unknown) => {
       // Every load of the webview, also after it was hidden, starts with `ready`.
       if (isReadyMessage(message)) {
-        postSettings(view.webview);
+        this.postSettings(view.webview);
       }
       return this.forward(hosted.session, message);
-    });
-    const settingsListener = vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration(`gitGraphSidebar.${SHOW_AUTHOR_AND_DATE}`)) {
-        postSettings(view.webview);
-      }
     });
     const positionListener = this.review.onDidChangePosition((position) => {
       void hosted.session.then((s) => {
@@ -73,7 +71,6 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
       });
     });
     view.onDidDispose(() => {
-      settingsListener.dispose();
       positionListener.dispose();
       this.views.delete(hosted);
       void hosted.session.then((s) => {
@@ -81,6 +78,38 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
         vscode.Disposable.from(...hosted.subscriptions).dispose();
       });
     });
+  }
+
+  /** Keeps every view and the layout toggle in the view title in step with the settings. */
+  watchSettings(): vscode.Disposable {
+    this.broadcastSettings();
+    return vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(`gitGraphSidebar.${SHOW_AUTHOR_AND_DATE}`) || event.affectsConfiguration('scm.defaultViewMode')) {
+        this.broadcastSettings();
+      }
+    });
+  }
+
+  private get fileLayout(): FileLayout {
+    return fileLayoutOf(this.globalState.get<unknown>(FILE_LAYOUT_KEY), vscode.workspace.getConfiguration('scm').get<unknown>('defaultViewMode'));
+  }
+
+  async setFileLayout(layout: FileLayout): Promise<void> {
+    await this.globalState.update(FILE_LAYOUT_KEY, layout);
+    this.broadcastSettings();
+  }
+
+  private broadcastSettings(): void {
+    void vscode.commands.executeCommand('setContext', FILE_LAYOUT_KEY, this.fileLayout);
+    for (const { view } of this.views) {
+      this.postSettings(view.webview);
+    }
+  }
+
+  private postSettings(webview: vscode.Webview): void {
+    const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
+    const message: SettingsMessage = { type: 'settings', showAuthorAndDate, fileLayout: this.fileLayout };
+    void webview.postMessage(message);
   }
 
   /** Forwards a row menu's command to the session of the view the menu opened in. */
@@ -221,16 +250,12 @@ async function showFile(file: FileView): Promise<void> {
 }
 
 const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';
+/** Global state key and context key of the menus' `when` clauses. */
+const FILE_LAYOUT_KEY = 'gitGraphSidebar.fileLayout';
 
 /** Type only; the session validates the rest. */
 function isReadyMessage(message: unknown): boolean {
   return typeof message === 'object' && message !== null && 'type' in message && message.type === 'ready';
-}
-
-function postSettings(webview: vscode.Webview): void {
-  const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
-  const message: SettingsMessage = { type: 'settings', showAuthorAndDate };
-  void webview.postMessage(message);
 }
 
 /** Built-in Git rejects with a GitError, which is no Error and carries git's own message in `stderr`. */

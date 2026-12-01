@@ -268,14 +268,16 @@ body {
 }
 
 .file > .name,
-.file > .description {
+.file > .description,
+.folder > .name {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.file > .name {
+.file > .name,
+.folder > .name {
   margin-left: 4px;
 }
 
