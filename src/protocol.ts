@@ -96,7 +96,16 @@ export interface OpenDiffMessage {
   readonly preview: boolean;
 }
 
-export type WebviewMessage = ReadyMessage | LoadNextPageMessage | ExpandCommitMessage | OpenDiffMessage;
+/** What the graph draws: Auto (current branch, its upstream and base), All, or full ref names like `refs/heads/main`. */
+export type RefFilter = 'auto' | 'all' | readonly string[];
+
+/** Webview or ref filter picker → host: redraw the graph for `filter`. */
+export interface SetRefFilterMessage {
+  readonly type: 'setRefFilter';
+  readonly filter: RefFilter;
+}
+
+export type WebviewMessage = ReadyMessage | LoadNextPageMessage | ExpandCommitMessage | OpenDiffMessage | SetRefFilterMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -146,6 +155,13 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     ) {
       return { type: 'openDiff', hash: value.hash, path: value.path, preview: value.preview };
     }
+    if (value.type === 'setRefFilter' && 'filter' in value && isRefFilter(value.filter)) {
+      return { type: 'setRefFilter', filter: value.filter };
+    }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);
+}
+
+export function isRefFilter(value: unknown): value is RefFilter {
+  return value === 'auto' || value === 'all' || (Array.isArray(value) && value.every((ref) => typeof ref === 'string'));
 }

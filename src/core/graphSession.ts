@@ -1,8 +1,17 @@
-import { parseWebviewMessage, type CommitRef, type CommitRow, type GraphColor, type HostMessage, type WebviewMessage } from '../protocol';
+import {
+  GraphColor,
+  parseWebviewMessage,
+  type CommitRef,
+  type CommitRow,
+  type HostMessage,
+  type RefFilter,
+  type WebviewMessage,
+} from '../protocol';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
+import { readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { toDiffRequest, type DiffRequest } from './revision';
 
 export const DEFAULT_PAGE_SIZE = 200;
@@ -11,6 +20,8 @@ export interface GraphSessionOptions {
   readonly repositoryRoot: string;
   readonly gitPath: string;
   readonly pageSize: number;
+  /** Auto when absent. */
+  readonly refFilter?: RefFilter | undefined;
 }
 
 /** One pass over the history, page by page; the layout continues across pages. */
@@ -18,12 +29,19 @@ interface History {
   readonly abort: AbortController;
   /** Aborted by a reset or by dispose. */
   readonly signal: AbortSignal;
-  readonly log: GitFieldStream;
-  readonly layout: LaneLayout;
-  /** The layout's `colorMap`. */
-  readonly colorMap: Map<string, GraphColor | undefined>;
+  readonly graph: Promise<HistoryGraph>;
   posted: boolean;
   loading: Promise<void> | undefined;
+}
+
+/** A history pass's refs, read when it starts; features scoped to the graph's refs read them here. */
+interface HistoryGraph {
+  readonly refs: RepositoryRefs;
+  /** The refs the ref filter draws. */
+  readonly drawn: readonly HistoryRef[];
+  /** Absent when no ref is drawn. */
+  readonly log: GitFieldStream | undefined;
+  readonly layout: LaneLayout;
 }
 
 /** Hash, parents, subject, refs; `parseCommits` reads them by position. */
@@ -33,6 +51,7 @@ const LOG_FIELDS = ['%H', '%P', '%s', '%D'];
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
+  private filter: RefFilter;
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
 
@@ -40,7 +59,22 @@ export class GraphSession {
     private readonly options: GraphSessionOptions,
     private readonly post: (message: HostMessage) => void,
     private readonly openDiff: (diff: DiffRequest) => Promise<void>,
-  ) {}
+  ) {
+    this.filter = options.refFilter ?? 'auto';
+  }
+
+  get refFilter(): RefFilter {
+    return this.filter;
+  }
+
+  get repositoryRoot(): string {
+    return this.options.repositoryRoot;
+  }
+
+  /** Reads the repository's refs fresh, for the ref filter picker. */
+  readRefs(): Promise<RepositoryRefs> {
+    return readRefs(this.options.gitPath, this.options.repositoryRoot, this.lifetime.signal);
+  }
 
   /** Rejects on a malformed message or a git failure; resolves silently once disposed. */
   async handle(message: unknown): Promise<void> {
@@ -67,6 +101,11 @@ export class GraphSession {
         await this.loadNextPage();
         return;
       case 'loadNextPage':
+        await this.loadNextPage();
+        return;
+      case 'setRefFilter':
+        this.filter = request.filter;
+        this.resetHistory();
         await this.loadNextPage();
         return;
       case 'expandCommit': {
@@ -114,33 +153,57 @@ export class GraphSession {
   }
 
   private openHistory(): History {
-    const { gitPath, repositoryRoot } = this.options;
     const abort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
-    const colorMap = new Map<string, GraphColor | undefined>();
-    return {
-      abort,
-      signal,
-      log: new GitFieldStream(
-        gitPath,
-        repositoryRoot,
-        'log',
-        ['-z', '--topo-order', '--decorate=full', `--format=${LOG_FIELDS.join('%x00')}`, 'HEAD', '--'],
-        signal,
-      ),
-      layout: new LaneLayout({ colorMap }),
-      colorMap,
-      posted: false,
-      loading: undefined,
-    };
+    return { abort, signal, graph: this.openGraph(this.filter, signal), posted: false, loading: undefined };
+  }
+
+  private async openGraph(filter: RefFilter, signal: AbortSignal): Promise<HistoryGraph> {
+    const { gitPath, repositoryRoot } = this.options;
+    const refs = await readRefs(gitPath, repositoryRoot, signal);
+    const drawn = selectRefs(refs, filter);
+    const revisions = drawn.map((ref) => ref.revision ?? ref.id);
+    const log =
+      revisions.length === 0
+        ? undefined
+        : new GitFieldStream(
+            gitPath,
+            repositoryRoot,
+            'log',
+            ['-z', '--topo-order', '--decorate=full', `--format=${LOG_FIELDS.join('%x00')}`, '--stdin', '--'],
+            signal,
+            revisions.join('\n'),
+          );
+    const refsAt = new Map<string, HistoryRef[]>();
+    for (const ref of refs.all) {
+      const at = ref.revision === undefined ? undefined : refsAt.get(ref.revision);
+      if (at !== undefined) {
+        at.push(ref);
+      } else if (ref.revision !== undefined) {
+        refsAt.set(ref.revision, [ref]);
+      }
+    }
+    const layout = new LaneLayout({
+      colorMap: graphColorMap(refs, drawn),
+      currentHistoryItemRef: refs.current,
+      currentHistoryItemRemoteRef: refs.upstream,
+      currentHistoryItemBaseRef: refs.base,
+      findHistoryItem: (id) => {
+        const references = refsAt.get(id);
+        return references === undefined ? undefined : { id, parentIds: [], references };
+      },
+    });
+    return { refs, drawn, log, layout };
   }
 
   /** Posts the first page as `rows`, later ones as `appendRows`. */
   private async readPage(history: History): Promise<void> {
     const { signal } = history;
+    let graph: HistoryGraph;
     let fields: string[];
     try {
-      fields = await history.log.read(LOG_FIELDS.length * this.options.pageSize);
+      graph = await history.graph;
+      fields = (await graph.log?.read(LOG_FIELDS.length * this.options.pageSize)) ?? [];
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -150,15 +213,7 @@ export class GraphSession {
     if (signal.aborted) {
       return;
     }
-    const commits = parseCommits(fields);
-    // TODO(#6): build colorMap and pass current, upstream and base refs from the ref filter, as upstream
-    // `_getGraphColorMap`; until then every ref is drawn and takes its commit's colour.
-    for (const ref of commits.flatMap((commit) => commit.references)) {
-      if (!history.colorMap.has(ref.id)) {
-        history.colorMap.set(ref.id, undefined);
-      }
-    }
-    const rows = history.layout.append(commits).map(
+    const rows = graph.layout.append(parseCommits(fields)).map(
       (viewModel): CommitRow => ({
         hash: viewModel.historyItem.id,
         subject: viewModel.historyItem.subject,
@@ -169,6 +224,23 @@ export class GraphSession {
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
   }
+}
+
+/** Upstream `_getGraphColorMap`: current, upstream and base take their ref colours, other drawn refs their lane's. */
+function graphColorMap(refs: RepositoryRefs, drawn: readonly HistoryRef[]): Map<string, GraphColor | undefined> {
+  const colorMap = new Map<string, GraphColor | undefined>([[refs.current.id, GraphColor.historyItemRef]]);
+  if (refs.upstream !== undefined) {
+    colorMap.set(refs.upstream.id, GraphColor.historyItemRemoteRef);
+  }
+  if (refs.base !== undefined) {
+    colorMap.set(refs.base.id, GraphColor.historyItemBaseRef);
+  }
+  for (const ref of drawn) {
+    if (!colorMap.has(ref.id)) {
+      colorMap.set(ref.id, undefined);
+    }
+  }
+  return colorMap;
 }
 
 type Commit = ISCMHistoryItem & { readonly subject: string; readonly references: readonly CommitRef[] };
