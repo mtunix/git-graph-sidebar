@@ -10,6 +10,8 @@ export interface WebviewState {
   readonly search: SearchInput;
   /** Absent: Filter. */
   readonly searchMode?: SearchMode;
+  /** The graph's scroll before the search; absent while no search runs. */
+  readonly preSearchScrollTop?: number | undefined;
 }
 
 export interface VsCodeApi {
@@ -35,7 +37,8 @@ function isWebviewState(value: unknown): value is WebviewState {
     value.expanded.every((hash) => typeof hash === 'string') &&
     'search' in value &&
     isSearchInput(value.search) &&
-    (!('searchMode' in value) || value.searchMode === 'filter' || value.searchMode === 'highlight')
+    (!('searchMode' in value) || value.searchMode === 'filter' || value.searchMode === 'highlight') &&
+    (!('preSearchScrollTop' in value) || value.preSearchScrollTop === undefined || typeof value.preSearchScrollTop === 'number')
   );
 }
 

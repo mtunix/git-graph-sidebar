@@ -224,7 +224,7 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   }
 }
 
-// Types into the search box and presses Enter the way the input's own events reach the view.
+// Types into the search box and presses Enter and Escape the way the input's own events reach the view.
 async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promise<void> {
   const input = "view.querySelector('.search-field input')";
   const typeSearch = (text: string): Promise<unknown> =>
@@ -237,6 +237,7 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await vscode.commands.executeCommand('workbench.view.explorer');
     await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
     await viewReaches(subjectListed('needle new'), 'commit not listed');
+    await evaluateInView("(rows => { rows.scrollTop = 200; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
     await typeSearch('needle');
     const result = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'needle old')?.parentElement";
     await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result} !== undefined`, 'results not listed');
@@ -249,6 +250,8 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
     await viewReaches(`${currentMatch} === 'needle new'`, 'Enter did not wrap to the first match');
     assert.match(String(await evaluateInView("view.querySelector('[aria-live]')?.textContent")), /^needle new, /, 'current match not announced');
+    await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await viewReaches("view.querySelector('.rows').scrollTop === 200", 'Escape did not restore the scroll from before the search');
   } finally {
     await evaluateInView(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${filterToggle}.click()`);
     await typeSearch('');
