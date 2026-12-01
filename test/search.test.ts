@@ -273,11 +273,8 @@ describe('GraphSession search', () => {
     expect(await found('needle', { allBranches: true })).toEqual(['needle on detached HEAD']);
   });
 
-  it('searches nothing when the ref filter draws no ref', async () => {
-    await repo.commit('needle');
-    await repo.checkout('--detach');
-    await repo.git('branch', '--delete', 'main');
-    start({ refFilter: 'all' });
+  it('searches nothing on an unborn branch', async () => {
+    start();
 
     expect(await found('needle')).toEqual([]);
   });

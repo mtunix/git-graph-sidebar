@@ -201,7 +201,8 @@ export function selectRefs(refs: RepositoryRefs, filter: RefFilter): readonly Hi
     return [refs.current, refs.upstream, refs.base].filter((ref) => ref !== undefined);
   }
   if (normalized === 'all') {
-    return refs.all;
+    // `git log --all` also walks HEAD, which a detached HEAD adds.
+    return refs.current.kind === 'commit' ? [...refs.all, refs.current] : refs.all;
   }
   const ids = new Set(normalized);
   return refs.all.filter((ref) => ids.has(ref.id));

@@ -164,6 +164,18 @@ describe('GraphSession ref filter', () => {
     expect(subjects()).toEqual([['detached', 'root']]);
   });
 
+  it('draws a detached HEAD on no branch for All', async () => {
+    await repo.commit('root');
+    await repo.checkout('--detach');
+    await repo.commit('detached');
+    await repo.git('branch', '--delete', 'main');
+    start('all');
+
+    await session.handle(ready);
+
+    expect(subjects()).toEqual([['detached', 'root']]);
+  });
+
   describe('base for Auto', () => {
     let devStart: string;
 
