@@ -3,3 +3,6 @@ dist/
 out/
 .vscode-test/
 *.vsix
+.claude/orchestration/
+.claude/worktrees/
+.claude/settings.local.json
