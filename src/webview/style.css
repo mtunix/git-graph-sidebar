@@ -163,6 +163,12 @@ body {
   height: 22px;
   line-height: 22px;
   padding: 0 8px;
+  user-select: none;
+}
+
+.row.commit,
+.row.file {
+  cursor: pointer;
 }
 
 .subject {
