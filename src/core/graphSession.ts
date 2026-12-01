@@ -133,14 +133,17 @@ export class GraphSession {
   /** Rejects on a malformed message or a git failure; resolves silently once disposed. */
   async handle(message: unknown): Promise<void> {
     const request = parseWebviewMessage(message);
-    try {
-      await this.dispatch(request);
-    } catch (error) {
-      if (this.lifetime.signal.aborted) {
-        return;
-      }
-      throw error;
-    }
+    await this.untilDisposed(this.dispatch(request));
+  }
+
+  /** The Refresh button: reloads the history. */
+  refresh(): Promise<void> {
+    return this.untilDisposed(this.reload());
+  }
+
+  /** Built-in Git saw the repository change; reloads the history when a ref moved. */
+  repositoryChanged(): Promise<void> {
+    return this.untilDisposed(this.reloadIfRefsMoved());
   }
 
   /** Where the review is, in whichever repository; the view marks the file when the review is in this one. */
@@ -155,6 +158,18 @@ export class GraphSession {
   /** Kills running git processes; later results are dropped. */
   dispose(): void {
     this.lifetime.abort();
+  }
+
+  /** Resolves silently once disposed: git killed by `dispose` rejects. */
+  private async untilDisposed(task: Promise<void>): Promise<void> {
+    try {
+      await task;
+    } catch (error) {
+      if (this.lifetime.signal.aborted) {
+        return;
+      }
+      throw error;
+    }
   }
 
   private async dispatch(request: WebviewMessage): Promise<void> {
@@ -174,12 +189,6 @@ export class GraphSession {
         this.filter = request.filter;
         this.resetHistory();
         await this.loadNextPage();
-        return;
-      case 'refresh':
-        await this.reload();
-        return;
-      case 'repositoryChanged':
-        await this.reloadIfRefsMoved();
         return;
       case 'expandCommit': {
         const { files } = await this.filesOf(request.hash);

@@ -231,16 +231,6 @@ export interface ShowInGraphMessage {
   readonly hash: string;
 }
 
-/** Host → session: the Refresh button; reloads the history. */
-export interface RefreshMessage {
-  readonly type: 'refresh';
-}
-
-/** Host → session: built-in Git saw the repository change; reloads the history when a ref moved. */
-export interface RepositoryChangedMessage {
-  readonly type: 'repositoryChanged';
-}
-
 export type WebviewMessage =
   | ReadyMessage
   | LoadNextPageMessage
@@ -257,9 +247,7 @@ export type WebviewMessage =
   | OpenCommitOnRemoteMessage
   | SearchMessage
   | JumpToMatchMessage
-  | ShowInGraphMessage
-  | RefreshMessage
-  | RepositoryChangedMessage;
+  | ShowInGraphMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -465,12 +453,6 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     }
     if (value.type === 'loadNextPage') {
       return { type: 'loadNextPage' };
-    }
-    if (value.type === 'refresh') {
-      return { type: 'refresh' };
-    }
-    if (value.type === 'repositoryChanged') {
-      return { type: 'repositoryChanged' };
     }
     if (value.type === 'expandCommit' && 'hash' in value && isObjectName(value.hash)) {
       return { type: 'expandCommit', hash: value.hash };

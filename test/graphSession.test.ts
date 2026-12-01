@@ -658,9 +658,9 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       await repo.git('remote', 'add', 'origin', GITHUB);
-      await session.handle({ type: 'refresh' });
+      await session.refresh();
       await repo.git('remote', 'set-url', 'origin', 'https://git.example.com/owner/repo.git');
-      await session.handle({ type: 'repositoryChanged' });
+      await session.repositoryChanged();
 
       expect(commitLinks()).toEqual([
         { type: 'commitLinks', available: true },
@@ -705,6 +705,8 @@ describe('GraphSession', () => {
     ['a search without string text', { type: 'search', id: 1, text: 1, matchCase: false, regex: false }],
     ['a search without a boolean Match Case', { type: 'search', id: 1, text: 'x', matchCase: 'no', regex: false }],
     ['a search without a boolean Regex', { type: 'search', id: 1, text: 'x', matchCase: false, regex: null }],
+    ['the host-only refresh', { type: 'refresh' }],
+    ['the host-only repositoryChanged', { type: 'repositoryChanged' }],
   ])('rejects %s', async (_, message) => {
     await repo.commit('only');
     start(200);
@@ -1032,8 +1034,6 @@ describe('GraphSession', () => {
   });
 
   describe('refresh', () => {
-    const repositoryChanged = { type: 'repositoryChanged' };
-    const refresh = { type: 'refresh' };
 
     function hashes(): [string, string[]][] {
       return messages.flatMap((message): [string, string[]][] =>
@@ -1049,7 +1049,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       const second = await repo.commit('second');
-      await session.handle(repositoryChanged);
+      await session.repositoryChanged();
 
       expect(hashes()).toEqual([
         ['rows', [first]],
@@ -1068,7 +1068,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       await repo.checkout('topic');
-      await session.handle(repositoryChanged);
+      await session.repositoryChanged();
 
       expect(hashes()).toEqual([
         ['rows', [onMain, base]],
@@ -1082,7 +1082,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       await writeFile(join(repo.path, 'untracked.txt'), 'x\n');
-      await session.handle(repositoryChanged);
+      await session.repositoryChanged();
 
       expect(hashes()).toEqual([['rows', [only]]]);
     });
@@ -1093,7 +1093,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       const second = await repo.commit('second');
-      await Promise.all([session.handle(repositoryChanged), session.handle(ready)]);
+      await Promise.all([session.repositoryChanged(), session.handle(ready)]);
 
       expect(hashes()).toEqual([
         ['rows', [first]],
@@ -1110,7 +1110,7 @@ describe('GraphSession', () => {
       await session.handle(nextPage);
 
       const fourth = await repo.commit('fourth');
-      await session.handle(repositoryChanged);
+      await session.repositoryChanged();
       await session.handle(nextPage);
 
       expect(hashes()).toEqual([
@@ -1129,7 +1129,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
       await session.handle(nextPage);
 
-      await Promise.all([session.handle(refresh), session.handle(refresh)]);
+      await Promise.all([session.refresh(), session.refresh()]);
 
       expect(hashes()).toEqual([
         ['rows', [third]],
@@ -1146,7 +1146,7 @@ describe('GraphSession', () => {
       start(1);
       await session.handle(ready);
 
-      await session.handle(refresh);
+      await session.refresh();
 
       expect(hashes()).toEqual([
         ['rows', ['outgoing main', local]],
@@ -1160,7 +1160,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       await rm(join(repo.path, '.git'), { recursive: true });
-      await session.handle(repositoryChanged);
+      await session.repositoryChanged();
 
       expect(gitFailure(messages.at(-1))).toMatch(/not a git repository/);
     });
@@ -1172,7 +1172,7 @@ describe('GraphSession', () => {
       await session.handle(ready);
       await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
 
-      await session.handle(refresh);
+      await session.refresh();
 
       expect(messages.map((message) => message.type)).toEqual(['emptyState', 'rows']);
       expect(hashes()).toEqual([['rows', [only]]]);
@@ -1183,7 +1183,7 @@ describe('GraphSession', () => {
       start(200);
       await session.handle(ready);
 
-      await session.handle(refresh);
+      await session.refresh();
 
       expect(hashes()).toEqual([
         ['rows', [only]],

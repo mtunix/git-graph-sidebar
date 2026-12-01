@@ -13,8 +13,6 @@ import {
   type NoRepositoryReason,
   type FileLayout,
   type RefFilter,
-  type RefreshMessage,
-  type RepositoryChangedMessage,
   type RowMenuContext,
   type SearchHistoryMessage,
   type SetRefFilterMessage,
@@ -37,9 +35,6 @@ interface HostedView {
   sessionSubscription: vscode.Disposable | undefined;
   rendered: boolean;
 }
-
-const refresh: RefreshMessage = { type: 'refresh' };
-const repositoryChanged: RepositoryChangedMessage = { type: 'repositoryChanged' };
 
 /** Hosts each graph webview and pipes its messages to its own GraphSession for the shown repository. */
 export class GraphViewProvider implements vscode.WebviewViewProvider {
@@ -125,7 +120,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
       const session = createSession(shown, webview, this.workspaceState, this.review, this.log);
       hosted.session = session;
       // Fires after every git status run; the session reloads only when a ref moved.
-      hosted.sessionSubscription = shown.repository.state.onDidChange(() => void this.forward(session, repositoryChanged));
+      hosted.sessionSubscription = shown.repository.state.onDidChange(() => void this.logFailure(session.repositoryChanged()));
     }
     webview.html = renderHtml(webview, this.dist, root);
     hosted.rendered = true;
@@ -205,7 +200,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   }
 
   refresh(): Promise<void> {
-    return this.forward(this.liveView()?.session, refresh);
+    return this.logFailure(this.liveView()?.session?.refresh());
   }
 
   /** Fetches all remotes of the shown repository through built-in Git, which asks for credentials as usual. */
@@ -223,12 +218,16 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
       void vscode.window.showErrorMessage(vscode.l10n.t('Fetch failed: {0}', gitErrorDetail(error)));
       return;
     }
-    await this.forward(session, repositoryChanged);
+    await this.logFailure(session.repositoryChanged());
   }
 
-  private async forward(session: GraphSession | undefined, message: unknown): Promise<void> {
+  private forward(session: GraphSession | undefined, message: unknown): Promise<void> {
+    return this.logFailure(session?.handle(message));
+  }
+
+  private async logFailure(task: Promise<void> | undefined): Promise<void> {
     try {
-      await session?.handle(message);
+      await task;
     } catch (error) {
       this.logError(error);
     }
