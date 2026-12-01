@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
-import { GraphColor, PROTOCOL_VERSION, type HostMessage, type RowGraph } from '../src/protocol';
+import { GraphColor, PROTOCOL_VERSION, type CommitRow, type HostMessage, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
+const nextPage = { type: 'loadNextPage' };
 const { foreground1: F1, foreground2: F2, foreground3: F3 } = GraphColor;
 
 describe('GraphSession', () => {
@@ -26,6 +27,22 @@ describe('GraphSession', () => {
         return Promise.resolve();
       },
     );
+  }
+
+  /** base ← t1 ← t2 on topic and base ← m1 ← m2 on main, committed alternately, then main merges topic. */
+  async function interleavedMerge(): Promise<Record<'base' | 't1' | 'm1' | 't2' | 'm2' | 'merge', string>> {
+    const base = await repo.commit('base');
+    await repo.branch('topic');
+    await repo.checkout('topic');
+    const t1 = await repo.commit('t1');
+    await repo.checkout('main');
+    const m1 = await repo.commit('m1');
+    await repo.checkout('topic');
+    const t2 = await repo.commit('t2');
+    await repo.checkout('main');
+    const m2 = await repo.commit('m2');
+    const merge = await repo.merge('merge', 'topic');
+    return { base, t1, m1, t2, m2, merge };
   }
 
   beforeEach(async () => {
@@ -53,6 +70,98 @@ describe('GraphSession', () => {
         ],
       },
     ]);
+  });
+
+  describe('paging', () => {
+    function pages(): [string, readonly CommitRow[]][] {
+      return messages.flatMap((message): [string, readonly CommitRow[]][] => (message.type === 'commitFiles' ? [] : [[message.type, message.rows]]));
+    }
+
+    function hashes(): [string, string[]][] {
+      return pages().map(([type, rows]) => [type, rows.map((row) => row.hash)]);
+    }
+
+    it('pages through history on request, each commit once in topological order, then an empty page', async () => {
+      const { base, t1, m1, t2, m2, merge } = await interleavedMerge();
+      start(2);
+
+      await session.handle(ready);
+      await session.handle(nextPage);
+      await session.handle(nextPage);
+      await session.handle(nextPage);
+
+      expect(hashes()).toEqual([
+        ['rows', [merge, t2]],
+        ['appendRows', [t1, m2]],
+        ['appendRows', [m1, base]],
+        ['appendRows', []],
+      ]);
+    });
+
+    it.each([1, 2, 4, 5])('lays out pages of %i commits like a single-page load', async (pageSize) => {
+      await interleavedMerge();
+      start(200);
+      await session.handle(ready);
+      const singlePage = pages().flatMap(([, rows]) => rows);
+      session.dispose();
+      start(pageSize);
+
+      await session.handle(ready);
+      while (pages().at(-1)?.[1].length !== 0) {
+        await session.handle(nextPage);
+      }
+
+      expect(pages().flatMap(([, rows]) => rows)).toEqual(singlePage);
+    });
+
+    it('continues the history it started with when HEAD moves between pages', async () => {
+      const first = await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      start(2);
+      await session.handle(ready);
+
+      await repo.commit('fourth');
+      await session.handle(nextPage);
+
+      expect(hashes()).toEqual([
+        ['rows', [third, second]],
+        ['appendRows', [first]],
+      ]);
+    });
+
+    it('loads one page for requests made while it loads', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      start(1);
+      await session.handle(ready);
+
+      await Promise.all([session.handle(nextPage), session.handle(nextPage)]);
+
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['appendRows', [second]],
+      ]);
+    });
+
+    // Page size 1 leaves the next page already read from git, so only the check after reading can drop it.
+    it('drops the page in flight when ready starts history over', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      start(1);
+      await session.handle(ready);
+
+      await Promise.all([session.handle(nextPage), session.handle(ready)]);
+      await session.handle(nextPage);
+
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['rows', [third]],
+        ['appendRows', [second]],
+      ]);
+    });
   });
 
   it('posts nothing for a load cancelled by dispose', async () => {
@@ -278,22 +387,6 @@ describe('GraphSession', () => {
         [first, { inputLanes: [F1], outputLanes: [], node: 0, nodeColor: F1, nodeKind: 'node', curves: [{ kind: 'intoNode', color: F1 }] }],
       ]);
     });
-
-    /** base ← t1 ← t2 on topic and base ← m1 ← m2 on main, committed alternately, then main merges topic. */
-    async function interleavedMerge(): Promise<Record<'base' | 't1' | 'm1' | 't2' | 'm2' | 'merge', string>> {
-      const base = await repo.commit('base');
-      await repo.branch('topic');
-      await repo.checkout('topic');
-      const t1 = await repo.commit('t1');
-      await repo.checkout('main');
-      const m1 = await repo.commit('m1');
-      await repo.checkout('topic');
-      const t2 = await repo.commit('t2');
-      await repo.checkout('main');
-      const m2 = await repo.commit('m2');
-      const merge = await repo.merge('merge', 'topic');
-      return { base, t1, m1, t2, m2, merge };
-    }
 
     it('lists commits in topological order, each merged branch together rather than interleaved by date', async () => {
       const { base, t1, m1, t2, m2, merge } = await interleavedMerge();

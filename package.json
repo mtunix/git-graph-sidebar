@@ -23,6 +23,17 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "configuration": {
+      "title": "%config.title%",
+      "properties": {
+        "gitGraphSidebar.pageSize": {
+          "type": "integer",
+          "default": 200,
+          "minimum": 1,
+          "markdownDescription": "%config.pageSize.description%"
+        }
+      }
+    },
     "views": {
       "scm": [
         {
