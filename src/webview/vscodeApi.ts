@@ -3,6 +3,8 @@ import type { WebviewMessage } from '../protocol';
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
 export interface WebviewState {
   readonly scrollTop: number;
+  /** Hashes of expanded commits. */
+  readonly expanded: readonly string[];
 }
 
 export interface VsCodeApi {
@@ -18,7 +20,15 @@ declare function acquireVsCodeApi(): {
 };
 
 function isWebviewState(value: unknown): value is WebviewState {
-  return typeof value === 'object' && value !== null && 'scrollTop' in value && typeof value.scrollTop === 'number';
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'scrollTop' in value &&
+    typeof value.scrollTop === 'number' &&
+    'expanded' in value &&
+    Array.isArray(value.expanded) &&
+    value.expanded.every((hash) => typeof hash === 'string')
+  );
 }
 
 export function getVsCodeApi(): VsCodeApi {

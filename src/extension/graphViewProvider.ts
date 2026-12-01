@@ -1,11 +1,14 @@
+import { posix } from 'node:path';
 import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
+import { toRevisionUri, type DiffRequest } from '../core/revision';
 import type { API, GitExtension, Repository } from './vendor/git';
 
 /** Hosts the webview and pipes its messages to a GraphSession for the built-in Git's selected repository. */
 export class GraphViewProvider implements vscode.WebviewViewProvider {
   static readonly viewId = 'gitGraphSidebar.graph';
   private view: vscode.WebviewView | undefined;
+  private session: Promise<GraphSession | undefined> = Promise.resolve(undefined);
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -22,19 +25,28 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     view.webview.html = renderHtml(view.webview, dist);
 
-    const logError = (error: unknown): undefined => {
-      this.log.error(error instanceof Error ? error : String(error));
-    };
-    const session = createSession(view.webview).catch(logError);
-    view.webview.onDidReceiveMessage((message: unknown) => {
-      session.then((s) => s?.handle(message)).catch(logError);
-    });
+    const session = createSession(view.webview).catch(this.logError);
+    this.session = session;
+    view.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(message));
     view.onDidDispose(() => {
       void session.then((s) => {
         s?.dispose();
       });
     });
   }
+
+  /** Where webview messages go; smoke tests post here to stand in for clicks. */
+  async handleMessage(message: unknown): Promise<void> {
+    try {
+      await (await this.session)?.handle(message);
+    } catch (error) {
+      this.logError(error);
+    }
+  }
+
+  private readonly logError = (error: unknown): undefined => {
+    this.log.error(error instanceof Error ? error : String(error));
+  };
 }
 
 async function createSession(webview: vscode.Webview): Promise<GraphSession> {
@@ -43,10 +55,17 @@ async function createSession(webview: vscode.Webview): Promise<GraphSession> {
   return new GraphSession(
     { repositoryRoot: repository.rootUri.fsPath, gitPath: git.git.path, pageSize: DEFAULT_PAGE_SIZE },
     (message) => void webview.postMessage(message),
+    openDiff,
   );
 }
 
-async function gitApi(): Promise<API> {
+async function openDiff({ commit, left, right, preview }: DiffRequest): Promise<void> {
+  const title = vscode.l10n.t('{0} ({1})', posix.basename(right.path), commit.slice(0, 7));
+  const options: vscode.TextDocumentShowOptions = { preview };
+  await vscode.commands.executeCommand('vscode.diff', vscode.Uri.from(toRevisionUri(left)), vscode.Uri.from(toRevisionUri(right)), title, options);
+}
+
+export async function gitApi(): Promise<API> {
   const extension = vscode.extensions.getExtension<GitExtension>('vscode.git');
   if (extension === undefined) {
     throw new Error('The built-in Git extension is not installed.');

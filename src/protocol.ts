@@ -46,13 +46,38 @@ export interface RowGraph {
   readonly curves: readonly GraphCurve[];
 }
 
+/** A file changed by a commit against its first parent. */
+export interface FileChange {
+  readonly status: 'A' | 'M' | 'D' | 'R';
+  /** Repository-relative, `/`-separated; the new path of a rename. */
+  readonly path: string;
+  /** Renames only. */
+  readonly oldPath?: string;
+  /** Absent for binary files. */
+  readonly lines?: { readonly added: number; readonly removed: number };
+}
+
 /** Webview → host: the webview is mounted and needs the current state. */
 export interface ReadyMessage {
   readonly type: 'ready';
   readonly protocolVersion: number;
 }
 
-export type WebviewMessage = ReadyMessage;
+/** Webview → host: needs the changed files of a commit. */
+export interface ExpandCommitMessage {
+  readonly type: 'expandCommit';
+  readonly hash: string;
+}
+
+/** Webview → host: open the diff of one file of a commit; `preview` reuses the preview tab. */
+export interface OpenDiffMessage {
+  readonly type: 'openDiff';
+  readonly hash: string;
+  readonly path: string;
+  readonly preview: boolean;
+}
+
+export type WebviewMessage = ReadyMessage | ExpandCommitMessage | OpenDiffMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -60,18 +85,39 @@ export interface RowsMessage {
   readonly rows: readonly CommitRow[];
 }
 
-export type HostMessage = RowsMessage;
+/** Host → webview: a commit's changed files, in the order the view lists them. */
+export interface CommitFilesMessage {
+  readonly type: 'commitFiles';
+  readonly hash: string;
+  readonly files: readonly FileChange[];
+}
+
+export type HostMessage = RowsMessage | CommitFilesMessage;
+
+/** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
+export function isObjectName(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+}
 
 export function parseWebviewMessage(value: unknown): WebviewMessage {
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    'type' in value &&
-    value.type === 'ready' &&
-    'protocolVersion' in value &&
-    value.protocolVersion === PROTOCOL_VERSION
-  ) {
-    return { type: 'ready', protocolVersion: PROTOCOL_VERSION };
+  if (typeof value === 'object' && value !== null && 'type' in value) {
+    if (value.type === 'ready' && 'protocolVersion' in value && value.protocolVersion === PROTOCOL_VERSION) {
+      return { type: 'ready', protocolVersion: PROTOCOL_VERSION };
+    }
+    if (value.type === 'expandCommit' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'expandCommit', hash: value.hash };
+    }
+    if (
+      value.type === 'openDiff' &&
+      'hash' in value &&
+      isObjectName(value.hash) &&
+      'path' in value &&
+      typeof value.path === 'string' &&
+      'preview' in value &&
+      typeof value.preview === 'boolean'
+    ) {
+      return { type: 'openDiff', hash: value.hash, path: value.path, preview: value.preview };
+    }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);
 }

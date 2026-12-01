@@ -1,5 +1,8 @@
+import { symlink, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
+import type { DiffRequest } from '../src/core/revision';
 import { GraphColor, PROTOCOL_VERSION, type HostMessage, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
@@ -10,10 +13,19 @@ describe('GraphSession', () => {
   let repo: FixtureRepo;
   let session: GraphSession;
   let messages: HostMessage[];
+  let diffs: DiffRequest[];
 
   function start(pageSize: number): void {
     messages = [];
-    session = new GraphSession({ repositoryRoot: repo.path, gitPath: 'git', pageSize }, (message) => messages.push(message));
+    diffs = [];
+    session = new GraphSession(
+      { repositoryRoot: repo.path, gitPath: 'git', pageSize },
+      (message) => messages.push(message),
+      (diff) => {
+        diffs.push(diff);
+        return Promise.resolve();
+      },
+    );
   }
 
   beforeEach(async () => {
@@ -61,10 +73,171 @@ describe('GraphSession', () => {
     expect(messages).toEqual([]);
   });
 
+  describe('expandCommit', () => {
+    async function expand(hash: string): Promise<HostMessage[]> {
+      start(200);
+      await session.handle({ type: 'expandCommit', hash });
+      return messages;
+    }
+
+    it('lists a modified file with its line counts', async () => {
+      await repo.commit('add', { files: { 'a.txt': 'one\ntwo\n' } });
+      const hash = await repo.commit('edit', { files: { 'a.txt': 'one\nTWO\nthree\n' } });
+
+      expect(await expand(hash)).toEqual([
+        { type: 'commitFiles', hash, files: [{ status: 'M', path: 'a.txt', lines: { added: 2, removed: 1 } }] },
+      ]);
+    });
+
+    it('lists added and deleted files', async () => {
+      await repo.commit('add', { files: { 'gone.txt': 'x\ny\n' } });
+      const hash = await repo.commit('swap', { files: { 'gone.txt': null, 'dir/new.txt': 'n\n' } });
+
+      expect(await expand(hash)).toEqual([
+        {
+          type: 'commitFiles',
+          hash,
+          files: [
+            { status: 'A', path: 'dir/new.txt', lines: { added: 1, removed: 0 } },
+            { status: 'D', path: 'gone.txt', lines: { added: 0, removed: 2 } },
+          ],
+        },
+      ]);
+    });
+
+    it('lists a rename with its old path, among other changes', async () => {
+      await repo.commit('add', { files: { 'old.txt': 'a\nb\nc\nd\ne\n', 'z.txt': 'z\n' } });
+      const hash = await repo.commit('move', { renames: { 'old.txt': 'src/new.txt' }, files: { 'src/new.txt': 'a\nb\nc\nd\nE\n', 'z.txt': 'zz\n' } });
+
+      expect(await expand(hash)).toEqual([
+        {
+          type: 'commitFiles',
+          hash,
+          files: [
+            { status: 'R', oldPath: 'old.txt', path: 'src/new.txt', lines: { added: 1, removed: 1 } },
+            { status: 'M', path: 'z.txt', lines: { added: 1, removed: 1 } },
+          ],
+        },
+      ]);
+    });
+
+    it('lists a binary file without line counts', async () => {
+      await repo.commit('add', { files: { 'a.txt': 'a\n' } });
+      const hash = await repo.commit('binary', { files: { 'image.bin': 'PNG\0\x01' } });
+
+      expect(await expand(hash)).toEqual([{ type: 'commitFiles', hash, files: [{ status: 'A', path: 'image.bin' }] }]);
+    });
+
+    it('lists a type change as a modification', async () => {
+      await repo.commit('add', { files: { 'link.txt': 'target.txt' } });
+      await unlink(join(repo.path, 'link.txt'));
+      await symlink('target.txt', join(repo.path, 'link.txt'));
+      await repo.git('add', 'link.txt');
+      const hash = await repo.commit('retype');
+
+      expect(await expand(hash)).toEqual([
+        { type: 'commitFiles', hash, files: [{ status: 'M', path: 'link.txt', lines: { added: 0, removed: 0 } }] },
+      ]);
+    });
+
+    it('lists every file of a root commit as added', async () => {
+      const hash = await repo.commit('root', { files: { 'a.txt': 'a\n' } });
+
+      expect(await expand(hash)).toEqual([
+        { type: 'commitFiles', hash, files: [{ status: 'A', path: 'a.txt', lines: { added: 1, removed: 0 } }] },
+      ]);
+    });
+
+    it('lists a merge against its first parent', async () => {
+      await repo.commit('base', { files: { 'base.txt': 'b\n' } });
+      await repo.branch('side');
+      await repo.commit('main work', { files: { 'main.txt': 'm\n' } });
+      await repo.checkout('side');
+      await repo.commit('side work', { files: { 'side.txt': 's\n' } });
+      await repo.checkout('main');
+      const hash = await repo.merge('merge side', 'side');
+
+      expect(await expand(hash)).toEqual([
+        { type: 'commitFiles', hash, files: [{ status: 'A', path: 'side.txt', lines: { added: 1, removed: 0 } }] },
+      ]);
+    });
+  });
+
+  describe('openDiff', () => {
+    let parent: string;
+    let hash: string;
+
+    beforeEach(async () => {
+      parent = await repo.commit('base', { files: { 'mod.txt': 'a\n', 'del.txt': 'd\n', 'old.txt': 'r\nr\nr\nr\n' } });
+      hash = await repo.commit('change', {
+        renames: { 'old.txt': 'new.txt' },
+        files: { 'mod.txt': 'b\n', 'del.txt': null, 'add.txt': 'n\n' },
+      });
+      start(200);
+    });
+
+    async function open(path: string, preview = true): Promise<DiffRequest[]> {
+      await session.handle({ type: 'openDiff', hash, path, preview });
+      return diffs;
+    }
+
+    it('diffs a modified file between parent and commit', async () => {
+      expect(await open('mod.txt')).toEqual([
+        {
+          commit: hash,
+          left: { repositoryRoot: repo.path, revision: parent, path: 'mod.txt' },
+          right: { repositoryRoot: repo.path, revision: hash, path: 'mod.txt' },
+          preview: true,
+        },
+      ]);
+    });
+
+    it('diffs an added file against an empty left side', async () => {
+      expect(await open('add.txt', false)).toEqual([
+        {
+          commit: hash,
+          left: { repositoryRoot: repo.path, path: 'add.txt' },
+          right: { repositoryRoot: repo.path, revision: hash, path: 'add.txt' },
+          preview: false,
+        },
+      ]);
+    });
+
+    it('diffs a deleted file against an empty right side', async () => {
+      expect(await open('del.txt')).toEqual([
+        {
+          commit: hash,
+          left: { repositoryRoot: repo.path, revision: parent, path: 'del.txt' },
+          right: { repositoryRoot: repo.path, path: 'del.txt' },
+          preview: true,
+        },
+      ]);
+    });
+
+    it('diffs a rename from its old path', async () => {
+      expect(await open('new.txt')).toEqual([
+        {
+          commit: hash,
+          left: { repositoryRoot: repo.path, revision: parent, path: 'old.txt' },
+          right: { repositoryRoot: repo.path, revision: hash, path: 'new.txt' },
+          preview: true,
+        },
+      ]);
+    });
+
+    it('rejects a path the commit did not change', async () => {
+      await expect(open('untouched.txt')).rejects.toThrow(`untouched.txt is not changed by ${hash}`);
+      expect(diffs).toEqual([]);
+    });
+  });
+
   it.each([
     ['a ready from another protocol version', { type: 'ready', protocolVersion: PROTOCOL_VERSION + 1 }],
     ['an unknown message type', { type: 'unknown', protocolVersion: PROTOCOL_VERSION }],
     ['null', null],
+    ['an expandCommit whose hash is not an object name', { type: 'expandCommit', hash: '--output=/tmp/x' }],
+    ['an openDiff whose hash is not an object name', { type: 'openDiff', hash: 'HEAD', path: 'a.txt', preview: true }],
+    ['an openDiff whose preview is not a boolean', { type: 'openDiff', hash: '0'.repeat(40), path: 'a.txt', preview: 'yes' }],
   ])('rejects %s', async (_, message) => {
     await repo.commit('only');
     start(200);
@@ -78,7 +251,7 @@ describe('GraphSession', () => {
       start(200);
       await session.handle(ready);
       const [message] = messages;
-      return (message?.rows ?? []).map((row) => [row.hash, row.graph]);
+      return message?.type === 'rows' ? message.rows.map((row) => [row.hash, row.graph]) : [];
     }
 
     it('draws a linear history as one lane from the newest commit to the root', async () => {

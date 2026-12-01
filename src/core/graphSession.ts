@@ -1,6 +1,8 @@
-import { parseWebviewMessage, type HostMessage } from '../protocol';
+import { parseWebviewMessage, type HostMessage, type WebviewMessage } from '../protocol';
+import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { runGit } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
+import type { DiffRequest, RevisionFile } from './revision';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -10,19 +12,29 @@ export interface GraphSessionOptions {
   readonly pageSize: number;
 }
 
-/** Git state of one repository, driven by webview messages; answers through `post`. */
+/** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`. */
 export class GraphSession {
   private readonly abort = new AbortController();
+  // Commits are immutable, so a commit's file list never goes stale.
+  private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
 
   constructor(
     private readonly options: GraphSessionOptions,
     private readonly post: (message: HostMessage) => void,
+    private readonly openDiff: (diff: DiffRequest) => Promise<void>,
   ) {}
 
   /** Rejects on a malformed message or a git failure; resolves silently once disposed. */
   async handle(message: unknown): Promise<void> {
-    parseWebviewMessage(message);
-    await this.loadFirstPage();
+    const request = parseWebviewMessage(message);
+    try {
+      await this.dispatch(request);
+    } catch (error) {
+      if (this.abort.signal.aborted) {
+        return;
+      }
+      throw error;
+    }
   }
 
   /** Kills running git processes; later results are dropped. */
@@ -30,23 +42,55 @@ export class GraphSession {
     this.abort.abort();
   }
 
-  private async loadFirstPage(): Promise<void> {
-    const { gitPath, repositoryRoot, pageSize } = this.options;
-    let output: string;
-    try {
-      output = await runGit(
-        gitPath,
-        repositoryRoot,
-        'log',
-        ['-z', '--topo-order', '--format=%H%x00%P%x00%s', `--max-count=${String(pageSize)}`, 'HEAD', '--'],
-        this.abort.signal,
-      );
-    } catch (error) {
-      if (this.abort.signal.aborted) {
+  private async dispatch(request: WebviewMessage): Promise<void> {
+    switch (request.type) {
+      case 'ready':
+        await this.loadFirstPage();
+        return;
+      case 'expandCommit': {
+        const { files } = await this.filesOf(request.hash);
+        this.post({ type: 'commitFiles', hash: request.hash, files });
         return;
       }
-      throw error;
+      case 'openDiff': {
+        const { hash, path, preview } = request;
+        const { parent, files } = await this.filesOf(hash);
+        const file = files.find((f) => f.path === path);
+        if (file === undefined) {
+          throw new Error(`${path} is not changed by ${hash}`);
+        }
+        const { repositoryRoot } = this.options;
+        const left: RevisionFile =
+          file.status === 'A' || parent === undefined
+            ? { repositoryRoot, path }
+            : { repositoryRoot, revision: parent, path: file.oldPath ?? path };
+        const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path } : { repositoryRoot, revision: hash, path };
+        await this.openDiff({ commit: hash, left, right, preview });
+        return;
+      }
     }
+  }
+
+  private filesOf(hash: string): Promise<CommitFiles> {
+    let files = this.commitFiles.get(hash);
+    if (files === undefined) {
+      const { gitPath, repositoryRoot } = this.options;
+      files = readCommitFiles(gitPath, repositoryRoot, hash, this.abort.signal);
+      files.catch(() => this.commitFiles.delete(hash));
+      this.commitFiles.set(hash, files);
+    }
+    return files;
+  }
+
+  private async loadFirstPage(): Promise<void> {
+    const { gitPath, repositoryRoot, pageSize } = this.options;
+    const output = await runGit(
+      gitPath,
+      repositoryRoot,
+      'log',
+      ['-z', '--topo-order', '--format=%H%x00%P%x00%s', `--max-count=${String(pageSize)}`, 'HEAD', '--'],
+      this.abort.signal,
+    );
     const viewModels = new LaneLayout().append(parseCommits(output));
     this.post({
       type: 'rows',
