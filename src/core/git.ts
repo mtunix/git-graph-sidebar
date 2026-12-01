@@ -92,10 +92,13 @@ export class GitFieldStream {
     );
   }
 
-  /** The next `count` fields; fewer once output ends. Rejects when git fails or is aborted. One read at a time. */
-  async read(count: number): Promise<string[]> {
-    this.wanted = count;
-    while (this.fields.length < count && !this.exited) {
+  /**
+   * Up to `count` fields in whole records, as soon as one record arrived; fewer once output ends.
+   * Rejects when git fails or is aborted. One read at a time.
+   */
+  async read(count: number, recordSize = count): Promise<string[]> {
+    this.wanted = recordSize;
+    while (this.fields.length < recordSize && !this.exited) {
       await new Promise<void>((resolve) => {
         this.wake = resolve;
         this.child.stdout.resume();
@@ -104,6 +107,7 @@ export class GitFieldStream {
     if (this.failure !== undefined) {
       throw this.failure;
     }
-    return this.fields.splice(0, count);
+    const ready = this.exited ? this.fields.length : this.fields.length - (this.fields.length % recordSize);
+    return this.fields.splice(0, Math.min(count, ready));
   }
 }

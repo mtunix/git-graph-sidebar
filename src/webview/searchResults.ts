@@ -1,4 +1,4 @@
-import type { SearchResultRow, SearchResultsMessage, WebviewStrings } from '../protocol';
+import type { SearchError, SearchResultRow, SearchResultsMessage, WebviewStrings } from '../protocol';
 import { fillPlaceholders } from './format';
 
 /** What the webview shows of the last search it sent. */
@@ -6,7 +6,7 @@ export interface SearchResults {
   readonly id: number;
   readonly rows: readonly SearchResultRow[];
   readonly done: boolean;
-  readonly error: string | undefined;
+  readonly error: SearchError | undefined;
 }
 
 /** Messages of an earlier search, still in flight when the next one started, are dropped. */
@@ -20,11 +20,11 @@ export function appendSearchResults(results: SearchResults, message: SearchResul
 /** The line under the search box; `formatCount` localises the match count. */
 export function describeSearchResults(
   { rows, done, error }: SearchResults,
-  text: Pick<WebviewStrings, 'searching' | 'noResults' | 'oneResult' | 'results'>,
+  text: Pick<WebviewStrings, 'searching' | 'noResults' | 'oneResult' | 'results' | 'repeatedSearchPrefix'>,
   formatCount: (count: number) => string,
 ): string {
   if (error !== undefined) {
-    return error;
+    return 'message' in error ? error.message : fillPlaceholders(text.repeatedSearchPrefix, [`${error.repeatedPrefix}:`]);
   }
   if (rows.length === 0) {
     return done ? text.noResults : text.searching;

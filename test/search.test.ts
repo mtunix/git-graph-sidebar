@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import { chmod, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import { PROTOCOL_VERSION, type HostMessage, type RefFilter, type SearchMessage, type SearchResultsMessage } from '../src/protocol';
 import { FIXTURE_EPOCH_SECONDS, FixtureRepo } from './fixture';
@@ -14,10 +17,12 @@ describe('GraphSession search', () => {
   let lastSearchId = 0;
 
   /** `onPost` runs after each message is recorded. */
-  function start(options: { pageSize?: number; refFilter?: RefFilter; onPost?: (message: HostMessage) => void } = {}): void {
+  function start(
+    options: { pageSize?: number; refFilter?: RefFilter; gitPath?: string; onPost?: (message: HostMessage) => void } = {},
+  ): void {
     messages = [];
     session = new GraphSession(
-      { repositoryRoot: repo.path, gitPath: 'git', pageSize: options.pageSize ?? 200, refFilter: options.refFilter },
+      { repositoryRoot: repo.path, gitPath: options.gitPath ?? 'git', pageSize: options.pageSize ?? 200, refFilter: options.refFilter },
       (message) => {
         messages.push(message);
         options.onPost?.(message);
@@ -37,6 +42,11 @@ describe('GraphSession search', () => {
     return messages.filter((m): m is SearchResultsMessage => m.type === 'searchResults' && m.id === id);
   }
 
+  function errorMessage(results: SearchResultsMessage | undefined): string | undefined {
+    const error = results?.error;
+    return error !== undefined && 'message' in error ? error.message : undefined;
+  }
+
   /** Subjects of a completed search's matches. */
   async function found(text: string, toggles: Toggles = {}): Promise<string[]> {
     const message = searchMessage(text, toggles);
@@ -47,11 +57,29 @@ describe('GraphSession search', () => {
     return results.flatMap((r) => r.rows.map((row) => row.subject));
   }
 
+  /** A git running the sh `script`, in which `wait_gate` blocks until `open`: a slow git, paused where the test says. */
+  async function gatedGit(script: string): Promise<{ readonly path: string; readonly open: () => void }> {
+    const path = join(repo.path, '.git', 'gated-git');
+    const gate = join(repo.path, '.git', 'gate');
+    await writeFile(path, `#!/bin/sh\nwait_gate() { while [ ! -e '${gate}' ]; do sleep 0.01; done; }\n${script}\n`);
+    await chmod(path, 0o755);
+    return {
+      path,
+      open: () => {
+        writeFileSync(gate, '');
+      },
+    };
+  }
+
+  /** Real git; a pickaxe `log` keeps running after its output until the gate opens. */
+  const slowPickaxe = 'git "$@" || exit\ncase " $* " in *" -S"*) wait_gate ;; esac';
+
   beforeEach(async () => {
     repo = await FixtureRepo.create();
   });
   afterEach(async () => {
     session.dispose();
+    vi.unstubAllEnvs();
     await repo.dispose();
   });
 
@@ -144,7 +172,7 @@ describe('GraphSession search', () => {
 
     const results = resultsOf(message.id);
     expect(results).toMatchObject([{ rows: [], done: true }]);
-    expect(results[0]?.error).toMatch(/^Invalid regular expression: /);
+    expect(errorMessage(results[0])).toMatch(/^Invalid regular expression: /);
   });
 
   it('finds commits beyond the loaded pages', async () => {
@@ -233,6 +261,151 @@ describe('GraphSession search', () => {
     expect(resultsOf(second.id).flatMap((r) => r.rows.map((row) => row.subject))).toEqual(['match two', 'match one']);
   });
 
+  it('finds the commits that changed a path, a file or a directory', async () => {
+    await repo.commit('add a', { files: { 'src/a.ts': '1' } });
+    await repo.commit('add b', { files: { 'src/b.ts': '1' } });
+    await repo.commit('docs', { files: { 'README.md': '1' } });
+    await repo.commit('change a', { files: { 'src/a.ts': '2' } });
+    start();
+
+    expect(await found('path:src/a.ts')).toEqual(['change a', 'add a']);
+    expect(await found('path:src')).toEqual(['change a', 'add b', 'add a']);
+  });
+
+  it('finds a path change on every branch, but not the merges that bring changes in', async () => {
+    await repo.commit('root', { files: { 'd/f': '1', 'd/g': '1' } });
+    await repo.branch('alike');
+    await repo.branch('other');
+    await repo.commit('main changes f', { files: { 'd/f': '2' } });
+    await repo.checkout('alike');
+    await repo.commit('alike changes f', { files: { 'd/f': '2' } });
+    await repo.checkout('main');
+    await repo.merge('merge alike', 'alike');
+    await repo.checkout('other');
+    await repo.commit('other changes g', { files: { 'd/g': '2' } });
+    await repo.checkout('main');
+    await repo.merge('merge other', 'other');
+    start();
+
+    expect(await found('path:d')).toEqual(['other changes g', 'alike changes f', 'main changes f', 'root']);
+  });
+
+  it('finds the commits that added or removed code', async () => {
+    await repo.commit('add', { files: { f: 'let needle = 1;\n' } });
+    await repo.commit('unrelated', { files: { g: 'x' } });
+    await repo.commit('remove', { files: { f: '' } });
+    start();
+
+    expect(await found('code:needle')).toEqual(['remove', 'add']);
+  });
+
+  it('matches code as Match Case and Regex say', async () => {
+    await repo.commit('add', { files: { f: 'let Needle = 1;\n' } });
+    start();
+
+    expect(await found('code:needle')).toEqual(['add']);
+    expect(await found('code:needle', { matchCase: true })).toEqual([]);
+    expect(await found('code:Ne+dle')).toEqual([]);
+    expect(await found('code:ne+dle', { regex: true })).toEqual(['add']);
+    expect(await found('code:ne+dle', { regex: true, matchCase: true })).toEqual([]);
+  });
+
+  it('finds the commits in a date window, a bare date starting at midnight', async () => {
+    vi.stubEnv('TZ', 'UTC');
+    await repo.commit('june 1 late', { date: new Date('2023-06-01T23:59:00Z') });
+    await repo.commit('june 2 early', { date: new Date('2023-06-02T00:01:00Z') });
+    await repo.commit('june 3', { date: new Date('2023-06-03T12:00:00Z') });
+    start();
+
+    expect(await found('after:2023-06-02')).toEqual(['june 3', 'june 2 early']);
+    expect(await found('before:2023-06-02')).toEqual(['june 1 late']);
+    expect(await found('after:2023-06-02 before:2023-06-03')).toEqual(['june 2 early']);
+    expect(await found('before:"2023-06-02 00:02"')).toEqual(['june 2 early', 'june 1 late']);
+  });
+
+  it('ANDs path, code and date terms with each other and with text terms', async () => {
+    await repo.commit('fix parser', { files: { 'src/p.ts': 'needle' }, date: new Date('2023-06-01T12:00:00Z') });
+    await repo.commit('fix docs', { files: { 'docs/p.md': 'needle' }, date: new Date('2023-06-02T12:00:00Z') });
+    await repo.commit('add parser', { files: { 'src/q.ts': 'needle' }, date: new Date('2023-06-03T12:00:00Z') });
+    await repo.commit('fix parser again', { files: { 'src/p.ts': 'needle needle' }, date: new Date('2023-06-04T12:00:00Z') });
+    start();
+
+    expect(await found('path:src/ fix')).toEqual(['fix parser again', 'fix parser']);
+    expect(await found('code:needle fix')).toEqual(['fix parser again', 'fix docs', 'fix parser']);
+    expect(await found('code:needle path:src/ after:2023-06-02 fix')).toEqual(['fix parser again']);
+  });
+
+  it('reports a prefix git takes once, given twice, as the search error', async () => {
+    start();
+    const message = searchMessage('path:a fix path:b');
+
+    await session.handle(message);
+
+    expect(resultsOf(message.id)).toEqual([
+      { type: 'searchResults', id: message.id, rows: [], done: true, error: { repeatedPrefix: 'path' } },
+    ]);
+  });
+
+  it('posts code: matches while git is still searching', async () => {
+    await repo.commit('add', { files: { f: 'needle' } });
+    const git = await gatedGit(slowPickaxe);
+    start({
+      gitPath: git.path,
+      onPost: (message) => {
+        if (message.type === 'searchResults' && message.rows.length > 0) {
+          git.open();
+        }
+      },
+    });
+
+    expect(await found('code:needle')).toEqual(['add']);
+  });
+
+  it('keeps a commit whole when git pauses in the middle of its output', async () => {
+    await repo.commit('only');
+    const record = (hash: string, subject: string): string[] => [hash, subject, '', 'A <a@x>', 'A <a@x>', 'A', '0'];
+    const fields = [...record('a'.repeat(40), 'needle one'), ...record('b'.repeat(40), 'needle two')];
+    const part = (from: number, to?: number): string => fields.slice(from, to).map((field) => `${field}\0`).join('');
+    const head = join(repo.path, '.git', 'log-head');
+    const tail = join(repo.path, '.git', 'log-tail');
+    await writeFile(head, part(0, 10));
+    await writeFile(tail, part(10));
+    const git = await gatedGit(`[ "$1" = log ] || exec git "$@"\ncat '${head}'\nwait_gate\ncat '${tail}'`);
+    start({
+      gitPath: git.path,
+      onPost: (message) => {
+        if (message.type === 'searchResults' && message.rows.length > 0) {
+          git.open();
+        }
+      },
+    });
+
+    expect(await found('needle')).toEqual(['needle one', 'needle two']);
+  });
+
+  it('kills a running code: search when the query changes', async () => {
+    await repo.commit('add needle', { files: { f: 'needle' } });
+    const git = await gatedGit(slowPickaxe);
+    const first = searchMessage('code:needle');
+    const second = searchMessage('needle');
+    let superseding: Promise<void> | undefined;
+    start({
+      gitPath: git.path,
+      onPost: (message) => {
+        if (message.type === 'searchResults' && message.id === first.id && message.rows.length > 0) {
+          superseding ??= session.handle(second);
+        }
+      },
+    });
+
+    // The gate never opens: this resolves only once git is killed.
+    await session.handle(first);
+    await superseding;
+
+    expect(resultsOf(first.id).map((r) => r.done)).toEqual([false, false]);
+    expect(resultsOf(second.id).at(-1)).toMatchObject({ done: true });
+  });
+
   it('answers a query without terms as done, without running git', async () => {
     start();
     const message = searchMessage('author: ');
@@ -249,7 +422,7 @@ describe('GraphSession search', () => {
     await expect(session.handle(message)).rejects.toThrow(/^git log exited with code 128: /);
     const last = resultsOf(message.id).at(-1);
     expect(last).toMatchObject({ rows: [], done: true });
-    expect(last?.error).toMatch(/^git log exited with code 128: /);
+    expect(errorMessage(last)).toMatch(/^git log exited with code 128: /);
   });
 
   it('drops a search cancelled by dispose', async () => {

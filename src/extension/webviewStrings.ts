@@ -17,5 +17,6 @@ export function webviewStrings(): WebviewStrings {
     noResults: vscode.l10n.t('No results'),
     oneResult: vscode.l10n.t('1 result'),
     results: vscode.l10n.t('{0} results'),
+    repeatedSearchPrefix: vscode.l10n.t('Use {0} only once per search'),
   };
 }

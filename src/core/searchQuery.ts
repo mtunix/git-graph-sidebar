@@ -1,6 +1,10 @@
-const PREFIX_FIELDS = ['hash', 'author', 'committer', 'msg'] as const;
+/** Prefixes `git log` filters by: pathspec, pickaxe, date range. */
+const LOG_PREFIXES = ['path', 'code', 'after', 'before'] as const;
+const PREFIX_FIELDS = ['hash', 'author', 'committer', 'msg', ...LOG_PREFIXES] as const;
 
 export type SearchField = 'any' | (typeof PREFIX_FIELDS)[number];
+export type LogPrefix = (typeof LOG_PREFIXES)[number];
+type TextField = Exclude<SearchField, LogPrefix>;
 
 /** `any` matches a hash prefix, subject, body, author or committer. */
 export interface SearchTerm {
@@ -28,6 +32,20 @@ export interface SearchCommit {
   readonly committer: string;
 }
 
+/** A query split between `git log`, which limits the history it reads, and the core, which matches what it reads. */
+export interface CompiledSearch {
+  /** `git log` options, then `--` and the pathspecs. */
+  readonly logArgs: readonly string[];
+  readonly matches: (commit: SearchCommit) => boolean;
+}
+
+/** Git can't AND two values of a `LogPrefix`. */
+export class RepeatedPrefixError extends Error {
+  constructor(readonly prefix: LogPrefix) {
+    super(`${prefix}: used more than once`);
+  }
+}
+
 const PREFIX = new RegExp(`^(${PREFIX_FIELDS.join('|')}):`, 'i');
 
 /** Whitespace separates terms; double quotes group words and keep a prefix literal. */
@@ -44,9 +62,21 @@ export function parseSearchQuery(text: string, options: SearchOptions): SearchQu
   return { terms, ...options };
 }
 
-/** Throws a SyntaxError for an invalid regular expression. */
-export function compileSearchQuery(query: SearchQuery): (commit: SearchCommit) => boolean {
-  const termMatchers = query.terms.map((term): ((commit: SearchCommit) => boolean) => {
+/** Throws a RepeatedPrefixError, or a SyntaxError for an invalid regular expression. */
+export function compileSearchQuery(query: SearchQuery): CompiledSearch {
+  const logTerms = new Map<LogPrefix, string>();
+  const textTerms: (SearchTerm & { readonly field: TextField })[] = [];
+  for (const { field, text } of query.terms) {
+    if (isLogPrefix(field)) {
+      if (logTerms.has(field)) {
+        throw new RepeatedPrefixError(field);
+      }
+      logTerms.set(field, text);
+    } else {
+      textTerms.push({ field, text });
+    }
+  }
+  const termMatchers = textTerms.map((term): ((commit: SearchCommit) => boolean) => {
     const matches = textMatcher(term.text, query);
     const hashMatches = hashPrefixMatcher(term.text, query.regex);
     const msgMatches = (commit: SearchCommit): boolean => matches(commit.subject) || matches(commit.body);
@@ -64,7 +94,42 @@ export function compileSearchQuery(query: SearchQuery): (commit: SearchCommit) =
           hashMatches(commit.hash) || msgMatches(commit) || matches(commit.author) || matches(commit.committer);
     }
   });
-  return (commit) => termMatchers.every((matches) => matches(commit));
+  return {
+    logArgs: toLogArgs(logTerms, query),
+    matches: (commit) => termMatchers.every((matches) => matches(commit)),
+  };
+}
+
+function isLogPrefix(field: SearchField): field is LogPrefix {
+  return LOG_PREFIXES.some((logPrefix) => logPrefix === field);
+}
+
+function toLogArgs(terms: ReadonlyMap<LogPrefix, string>, { matchCase, regex }: SearchOptions): string[] {
+  const args: string[] = [];
+  const code = terms.get('code');
+  if (code !== undefined) {
+    args.push(`-S${code}`, ...(regex ? ['--pickaxe-regex'] : []), ...(matchCase ? [] : ['--regexp-ignore-case']));
+  }
+  const after = terms.get('after');
+  if (after !== undefined) {
+    args.push(`--since=${startOfDay(after)}`);
+  }
+  const before = terms.get('before');
+  if (before !== undefined) {
+    args.push(`--until=${startOfDay(before)}`);
+  }
+  const path = terms.get('path');
+  if (path === undefined) {
+    return [...args, '--'];
+  }
+  // Non-merge commits that changed the path, as with pickaxe. Default simplification hides a change a merge discarded;
+  // merges would list wherever their parents differ.
+  return [...args, '--full-history', '--no-merges', '--', path];
+}
+
+/** Git reads a bare date at the current time of day. */
+function startOfDay(date: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date} 00:00` : date;
 }
 
 function textMatcher(text: string, { matchCase, regex }: SearchOptions): (value: string) => boolean {
