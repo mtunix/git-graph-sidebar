@@ -8,5 +8,7 @@ export function webviewStrings(): WebviewStrings {
     committer: vscode.l10n.t('Committer'),
     oneFileChanged: vscode.l10n.t('1 file changed'),
     filesChanged: vscode.l10n.t('{0} files changed'),
+    incomingChanges: vscode.l10n.t('Incoming Changes'),
+    outgoingChanges: vscode.l10n.t('Outgoing Changes'),
   };
 }

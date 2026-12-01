@@ -2,7 +2,7 @@ import {
   GraphColor,
   parseWebviewMessage,
   type CommitRef,
-  type CommitRow,
+  type HistoryRow,
   type HostMessage,
   type RefFilter,
   type ReviewFileMessage,
@@ -13,7 +13,7 @@ import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
-import { readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { toDiffRequest, type DiffRequest } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 
@@ -220,6 +220,9 @@ export class GraphSession {
         refsAt.set(ref.revision, [ref]);
       }
     }
+    const draws = (ref: HistoryRef | undefined): boolean => drawn.some((d) => d.id === ref?.id);
+    const addIncomingChanges = draws(refs.upstream);
+    const addOutgoingChanges = draws(refs.current);
     const layout = new LaneLayout({
       colorMap: graphColorMap(refs, drawn),
       currentHistoryItemRef: refs.current,
@@ -229,6 +232,9 @@ export class GraphSession {
         const references = refsAt.get(id);
         return references === undefined ? undefined : { id, parentIds: [], references };
       },
+      addIncomingChanges,
+      addOutgoingChanges,
+      mergeBase: addIncomingChanges || addOutgoingChanges ? await readMergeBase(gitPath, repositoryRoot, refs, signal) : undefined,
     });
     return { refs, drawn, log, layout };
   }
@@ -250,16 +256,25 @@ export class GraphSession {
     if (signal.aborted) {
       return;
     }
-    const rows = graph.layout.append(parseCommits(fields)).map(
-      (viewModel): CommitRow => ({
-        hash: viewModel.historyItem.id,
-        subject: viewModel.historyItem.subject,
-        graph: toRowGraph(viewModel),
-        refs: viewModel.historyItem.references,
-        author: viewModel.historyItem.author,
-        authorDate: viewModel.historyItem.authorDate,
-      }),
-    );
+    const rows = graph.layout.append(parseCommits(fields)).map((viewModel): HistoryRow => {
+      const rowGraph = toRowGraph(viewModel);
+      switch (viewModel.kind) {
+        case 'incoming-changes':
+          return { direction: 'incoming', ref: viewModel.historyItem.author, graph: rowGraph };
+        case 'outgoing-changes':
+          return { direction: 'outgoing', ref: viewModel.historyItem.author, graph: rowGraph };
+        case 'HEAD':
+        case 'node':
+          return {
+            hash: viewModel.historyItem.id,
+            subject: viewModel.historyItem.subject,
+            graph: rowGraph,
+            refs: viewModel.historyItem.references,
+            author: viewModel.historyItem.author,
+            authorDate: viewModel.historyItem.authorDate,
+          };
+      }
+    });
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
   }

@@ -1,5 +1,5 @@
 import type { CommitRef, RefFilter } from '../protocol';
-import { runGit } from './git';
+import { GitError, runGit } from './git';
 
 /** A ref the graph can draw from, and its commit; `commit`: detached HEAD, `id` and `name` are its hash. */
 export interface HistoryRef extends Pick<CommitRef, 'id' | 'name'> {
@@ -106,6 +106,24 @@ async function createdFrom(
   const checkouts = lines(await git('reflog', 'show', '--format=%gs', '--grep-reflog=checkout: moving from ', 'HEAD'));
   const oldest = checkouts.filter((checkout) => checkout.endsWith(` to ${branch}`)).at(-1);
   return oldest === undefined ? undefined : /^checkout: moving from (\S+) to /.exec(oldest)?.[1];
+}
+
+/** Best common ancestor of the current branch and its upstream; absent when either is missing or they share no history. */
+export async function readMergeBase(gitPath: string, cwd: string, refs: RepositoryRefs, signal: AbortSignal): Promise<string | undefined> {
+  const current = refs.current.revision;
+  const upstream = refs.upstream?.revision;
+  if (current === undefined || upstream === undefined) {
+    return undefined;
+  }
+  try {
+    return (await runGit(gitPath, cwd, 'merge-base', [current, upstream], signal)).trim();
+  } catch (error) {
+    // Exit code 1: no common ancestor.
+    if (error instanceof GitError && error.exitCode === 1) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /** `filter` with refs that no longer exist dropped; Auto when none of its refs exist. */
