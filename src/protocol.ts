@@ -446,6 +446,13 @@ export function isObjectName(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 }
 
+const HASH_ONLY_TYPES = ['expandCommit', 'loadCommitDetails', 'copyHash', 'copyMessage', 'openCommitOnRemote', 'showInGraph'] as const;
+
+/** A message type that carries only a commit's hash. */
+function isHashOnlyType(type: unknown): type is (typeof HASH_ONLY_TYPES)[number] {
+  return HASH_ONLY_TYPES.some((hashOnly) => hashOnly === type);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewMessage {
   if (typeof value === 'object' && value !== null && 'type' in value) {
     if (value.type === 'ready' && 'protocolVersion' in value && value.protocolVersion === PROTOCOL_VERSION) {
@@ -454,20 +461,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     if (value.type === 'loadNextPage') {
       return { type: 'loadNextPage' };
     }
-    if (value.type === 'expandCommit' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'expandCommit', hash: value.hash };
-    }
-    if (value.type === 'loadCommitDetails' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'loadCommitDetails', hash: value.hash };
-    }
-    if (value.type === 'copyHash' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'copyHash', hash: value.hash };
-    }
-    if (value.type === 'copyMessage' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'copyMessage', hash: value.hash };
-    }
-    if (value.type === 'openCommitOnRemote' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'openCommitOnRemote', hash: value.hash };
+    if (isHashOnlyType(value.type) && 'hash' in value && isObjectName(value.hash)) {
+      return { type: value.type, hash: value.hash };
     }
     if (
       value.type === 'openDiff' &&
@@ -512,9 +507,6 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
       if (isObjectName(value.from)) {
         return { type: 'jumpToMatch', id: value.id, direction: value.direction, from: value.from };
       }
-    }
-    if (value.type === 'showInGraph' && 'hash' in value && isObjectName(value.hash)) {
-      return { type: 'showInGraph', hash: value.hash };
     }
     if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && isSearchInput(value)) {
       return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex, allBranches: value.allBranches };
