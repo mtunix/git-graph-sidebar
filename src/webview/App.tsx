@@ -11,17 +11,16 @@ import {
   type HistoryRow,
   type HostMessage,
   type ReviewFileMessage,
-  type RowGraph,
   type RowMenuContext,
   type SearchInput,
-  type SearchResultRow,
 } from '../protocol';
 import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
-import { flattenRows, rowKey, type ViewRow } from './rows';
+import { flattenResults, flattenRows, rowKey, type ListedCommit, type ViewRow } from './rows';
 import { SearchBox } from './SearchBox';
+import { narrowWhenCleared } from './searchInput';
 import { appendSearchResults, type SearchResults } from './searchResults';
 import { VirtualList } from './VirtualList';
 import type { SearchMode, VsCodeApi, WebviewState } from './vscodeApi';
@@ -35,12 +34,16 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
   const state = useRef<WebviewState>(
-    vscode.getState() ?? { scrollTop: 0, expanded: [], search: { text: '', matchCase: false, regex: false } },
+    vscode.getState() ?? { scrollTop: 0, expanded: [], search: { text: '', matchCase: false, regex: false, allBranches: false } },
   );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(state.current.expanded));
   const requested = useRef(new Set<string>());
   const [search, setSearch] = useState<SearchInput>(state.current.search);
-  const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined });
+  const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined, canSearchAllBranches: false });
+  const [searchHistory, setSearchHistory] = useState<readonly string[]>([]);
+  /** Counts the `rows` after the first: each is a new history (ref filter, reload), which the search runs over again. */
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const rowsArrived = useRef(false);
   const lastSearchId = useRef(0);
   /** Sends the search the debounce holds back; absent once sent. */
   const flushSearch = useRef<() => void>(undefined);
@@ -69,6 +72,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     const onMessage = ({ data: message }: MessageEvent<HostMessage>): void => {
       switch (message.type) {
         case 'rows':
+          if (rowsArrived.current) {
+            setHistoryVersion((version) => version + 1);
+          }
+          rowsArrived.current = true;
           setCommits(message.rows);
           setHistoryEnded(false);
           setEmptyState(undefined);
@@ -102,6 +109,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'searchResults':
           setResults((current) => appendSearchResults(current, message));
           break;
+        case 'searchHistory':
+          setSearchHistory(message.entries);
+          break;
         case 'revealCommit':
           setRevealed({ key: message.hash });
           break;
@@ -118,7 +128,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const restoredSearch = useRef(true);
   useEffect(() => {
     const id = ++lastSearchId.current;
-    setResults({ id, rows: [], done: !searching, error: undefined });
+    setResults({ id, rows: [], done: !searching, error: undefined, canSearchAllBranches: false });
     const send = (): void => {
       flushSearch.current = undefined;
       vscode.postMessage({ type: 'search', id, ...search });
@@ -139,17 +149,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       clearTimeout(timer);
       flushSearch.current = undefined;
     };
-  }, [vscode, search, searching]);
+  }, [vscode, search, searching, historyVersion]);
 
-  // Only loaded commits ask for files, so restored hashes that left the history cost nothing.
+  // Only listed commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
-    for (const row of commits ?? []) {
+    for (const row of [...(commits ?? []), ...results.rows]) {
       if ('hash' in row && expanded.has(row.hash) && !requested.current.has(row.hash)) {
         requested.current.add(row.hash);
         vscode.postMessage({ type: 'expandCommit', hash: row.hash });
       }
     }
-  }, [vscode, commits, expanded]);
+  }, [vscode, commits, results.rows, expanded]);
 
   const hovered = hover.target?.commit.hash;
   // Asks again on each hover until details arrive: a failed load posts no reply.
@@ -187,6 +197,20 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       toggle(hash);
     }
     vscode.postMessage({ type: 'startReview', hash });
+  };
+
+  const changeSearch = (input: SearchInput): void => {
+    hover.hide();
+    const next = narrowWhenCleared(input);
+    setSearch(next);
+    saveState({ search: next });
+  };
+
+  // Anywhere in the view: in the search box, or on a result being reviewed.
+  const clearSearchOnEscape = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && search.text !== '') {
+      changeSearch({ ...search, text: '' });
+    }
   };
 
   const changeSearchMode = (mode: SearchMode): void => {
@@ -231,6 +255,65 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [searching, filtering, results.rows],
   );
   const matchClass = (hash: string): string => (matches.has(hash) ? (hash === revealed?.key ? ' match current-match' : ' match') : '');
+  const resultRows = useMemo(() => flattenResults(results.rows, expanded, files, fileLayout), [results.rows, expanded, files, fileLayout]);
+
+  const renderRow = (row: ViewRow<ListedCommit>): JSX.Element =>
+    row.kind === 'changes' ? (
+      <ChangesItem row={row.changes} />
+    ) : row.kind === 'folder' ? (
+      <li class="row folder" title={row.path}>
+        <FileLanes commit={row.commit} />
+        <span class="name" style={indent(row.depth)}>
+          {row.name}
+        </span>
+      </li>
+    ) : row.kind === 'commit' ? (
+      <li
+        class={(expanded.has(row.commit.hash) ? 'row expanded' : 'row') + matchClass(row.commit.hash)}
+        tabIndex={-1}
+        data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
+        onClick={() => {
+          toggle(row.commit.hash);
+        }}
+        onContextMenu={hover.hide}
+        onKeyDown={startReviewOnF7(row.commit.hash)}
+        onMouseEnter={(event) => {
+          hover.enterRow(row.commit, event.currentTarget);
+        }}
+        onMouseLeave={hover.leave}
+      >
+        {'graph' in row.commit && <Graph graph={row.commit.graph} />}
+        <span class="subject">{row.commit.subject}</span>
+        {'refs' in row.commit && <RowRefBadges refs={row.commit.refs} />}
+        {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
+        {!('graph' in row.commit) && (
+          <button
+            type="button"
+            class="row-action"
+            title={strings.showInGraph}
+            aria-label={strings.showInGraph}
+            onClick={(event) => {
+              // Not a click on the row, which expands it.
+              event.stopPropagation();
+              showInGraph(row.commit.hash);
+            }}
+          >
+            <span class="codicon codicon-target" />
+          </button>
+        )}
+      </li>
+    ) : (
+      <FileRow
+        commit={row.commit}
+        file={row.file}
+        depth={row.depth}
+        current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
+        onOpen={(preview) => {
+          openDiff(row.commit.hash, row.file.path, preview);
+        }}
+        onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
+      />
+    );
 
   if (emptyState !== undefined) {
     return (
@@ -242,45 +325,26 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   }
 
   return (
-    <div class="app">
+    <div class="app" onKeyDown={clearSearchOnEscape}>
       <SearchBox
         input={search}
         results={searching ? results : undefined}
+        history={searchHistory}
         mode={searchMode}
         onModeChange={changeSearchMode}
         onKeyDown={jumpToMatchOnEnter}
-        onInput={(input) => {
-          hover.hide();
-          setSearch(input);
-          saveState({ search: input });
-        }}
+        onInput={changeSearch}
       />
       {filtering ? (
         <VirtualList
           key="results"
-          items={results.rows}
+          items={resultRows}
           rowHeight={SWIMLANE_HEIGHT}
-          itemKey={(row: SearchResultRow) => row.hash}
-          renderItem={(row: SearchResultRow) => (
-            <li class="row">
-              <span class="subject">{row.subject}</span>
-              {showAuthorAndDate && <AuthorAndDate commit={row} />}
-              <button
-                type="button"
-                class="row-action"
-                title={strings.showInGraph}
-                aria-label={strings.showInGraph}
-                onClick={() => {
-                  showInGraph(row.hash);
-                }}
-              >
-                <span class="codicon codicon-target" />
-              </button>
-            </li>
-          )}
+          itemKey={rowKey}
+          renderItem={renderRow}
           onNearEnd={undefined}
           restoreScrollTop={undefined}
-          onScroll={() => undefined}
+          onScroll={hover.hide}
         />
       ) : commits === undefined ? undefined : (
         <VirtualList
@@ -288,49 +352,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           items={rows}
           rowHeight={SWIMLANE_HEIGHT}
           itemKey={rowKey}
-          renderItem={(row: ViewRow) =>
-            row.kind === 'changes' ? (
-              <ChangesItem row={row.changes} />
-            ) : row.kind === 'folder' ? (
-              <li class="row folder" title={row.path}>
-                <FileLanes graph={row.commit.graph} />
-                <span class="name" style={indent(row.depth)}>
-                  {row.name}
-                </span>
-              </li>
-            ) : row.kind === 'commit' ? (
-              <li
-                class={(expanded.has(row.commit.hash) ? 'row expanded' : 'row') + matchClass(row.commit.hash)}
-                tabIndex={-1}
-                data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
-                onClick={() => {
-                  toggle(row.commit.hash);
-                }}
-                onContextMenu={hover.hide}
-                onKeyDown={startReviewOnF7(row.commit.hash)}
-                onMouseEnter={(event) => {
-                  hover.enterRow(row.commit, event.currentTarget);
-                }}
-                onMouseLeave={hover.leave}
-              >
-                <Graph graph={row.commit.graph} />
-                <span class="subject">{row.commit.subject}</span>
-                <RowRefBadges refs={row.commit.refs} />
-                {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
-              </li>
-            ) : (
-              <FileRow
-                commit={row.commit}
-                file={row.file}
-                depth={row.depth}
-                current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
-                onOpen={(preview) => {
-                  openDiff(row.commit.hash, row.file.path, preview);
-                }}
-                onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
-              />
-            )
-          }
+          renderItem={renderRow}
           onNearEnd={historyEnded ? undefined : loadNextPage}
           // Read at mount: the graph remounts where it was before the search.
           restoreScrollTop={state.current.scrollTop}
@@ -385,14 +407,14 @@ function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
 }
 
 function FileRow({
-  commit: { graph, hash },
+  commit,
   file,
   depth,
   current,
   onOpen,
   onKeyDown,
 }: {
-  readonly commit: CommitRow;
+  readonly commit: ListedCommit;
   readonly file: FileChange;
   /** Tree layout only. */
   readonly depth: number | undefined;
@@ -407,7 +429,7 @@ function FileRow({
       class={current ? 'row file current' : 'row file'}
       aria-current={current}
       tabIndex={-1}
-      data-vscode-context={menuContext({ webviewSection: 'file', hash, path: file.path })}
+      data-vscode-context={menuContext({ webviewSection: 'file', hash: commit.hash, path: file.path })}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
         onOpen(true);
@@ -417,7 +439,7 @@ function FileRow({
       }}
       onKeyDown={onKeyDown}
     >
-      <FileLanes graph={graph} />
+      <FileLanes commit={commit} />
       <span class="name" style={indent(depth ?? 0)}>
         {file.path.slice(slash + 1)}
       </span>
@@ -428,8 +450,13 @@ function FileRow({
   );
 }
 
-/** The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. */
-function FileLanes({ graph }: { readonly graph: RowGraph }): JSX.Element {
+/** The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. A search
+ * result has no lanes: its files indent by one. */
+function FileLanes({ commit }: { readonly commit: ListedCommit }): JSX.Element {
+  if (!('graph' in commit)) {
+    return <LanePlaceholder lanes={[]} />;
+  }
+  const { graph } = commit;
   return (
     <LanePlaceholder
       lanes={graph.outputLanes}

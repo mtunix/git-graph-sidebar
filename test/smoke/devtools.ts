@@ -68,12 +68,22 @@ async function send(commands: readonly { readonly method: string; readonly param
   }
 }
 
+interface KeyModifiers {
+  readonly shift?: boolean;
+  readonly alt?: boolean;
+  readonly ctrl?: boolean;
+}
+
 /** A function key press (F1–F12) with optional modifiers, as the keyboard would send it. */
-export async function pressFunctionKey(n: number, modifiers: { readonly shift?: boolean; readonly alt?: boolean } = {}): Promise<void> {
-  const key = `F${String(n)}`;
-  // CDP modifier bits: Alt 1, Shift 8.
-  const bits = (modifiers.alt === true ? 1 : 0) | (modifiers.shift === true ? 8 : 0);
-  const event = { key, code: key, windowsVirtualKeyCode: 111 + n, nativeVirtualKeyCode: 111 + n, modifiers: bits };
+export function pressFunctionKey(n: number, modifiers: KeyModifiers = {}): Promise<void> {
+  return pressKey(`F${String(n)}`, `F${String(n)}`, 111 + n, modifiers);
+}
+
+/** A key press as the keyboard would send it; `key`, `code` and `keyCode` as in a DOM KeyboardEvent. Types no text. */
+export async function pressKey(key: string, code: string, keyCode: number, modifiers: KeyModifiers = {}): Promise<void> {
+  // CDP modifier bits: Alt 1, Ctrl 2, Shift 8.
+  const bits = (modifiers.alt === true ? 1 : 0) | (modifiers.ctrl === true ? 2 : 0) | (modifiers.shift === true ? 8 : 0);
+  const event = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: bits };
   await send([
     { method: 'Input.dispatchKeyEvent', params: { type: 'rawKeyDown', ...event } },
     { method: 'Input.dispatchKeyEvent', params: { type: 'keyUp', ...event } },

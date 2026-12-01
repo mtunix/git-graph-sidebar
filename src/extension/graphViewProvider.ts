@@ -3,9 +3,11 @@ import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession, type FileView } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
+import { rememberSearch, searchHistoryOf } from '../core/searchHistory';
 import {
   fileLayoutOf,
   isRefFilter,
+  isSearchInput,
   parseRowMenuCommand,
   type EmptyStateMessage,
   type NoRepositoryReason,
@@ -14,6 +16,7 @@ import {
   type RefreshMessage,
   type RepositoryChangedMessage,
   type RowMenuContext,
+  type SearchHistoryMessage,
   type SetRefFilterMessage,
   type SettingsMessage,
   type WebviewMessage,
@@ -69,10 +72,15 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
       // Every load of the webview, also after it was hidden, starts with `ready`.
       if (isReadyMessage(message)) {
         this.postSettings(view.webview);
+        this.postSearchHistory(view.webview);
         const shown = this.repositories.shown;
         if (typeof shown === 'string') {
           postEmptyState(view.webview, shown);
         }
+      }
+      const searched = searchedText(message);
+      if (searched !== undefined && searched.trim() !== '') {
+        this.recordSearch(searched);
       }
       return this.forward(hosted.session, message);
     });
@@ -149,6 +157,22 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   private postSettings(webview: vscode.Webview): void {
     const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
     const message: SettingsMessage = { type: 'settings', showAuthorAndDate, fileLayout: this.fileLayout };
+    void webview.postMessage(message);
+  }
+
+  private get searchHistory(): string[] {
+    return searchHistoryOf(this.workspaceState.get<unknown>(SEARCH_HISTORY_KEY));
+  }
+
+  private recordSearch(text: string): void {
+    void this.workspaceState.update(SEARCH_HISTORY_KEY, rememberSearch(this.searchHistory, text)).then(undefined, this.logError);
+    for (const { view } of this.views) {
+      this.postSearchHistory(view.webview);
+    }
+  }
+
+  private postSearchHistory(webview: vscode.Webview): void {
+    const message: SearchHistoryMessage = { type: 'searchHistory', entries: this.searchHistory };
     void webview.postMessage(message);
   }
 
@@ -295,12 +319,20 @@ async function showFile(file: FileView): Promise<void> {
 }
 
 const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';
+/** Workspace state key; one history for every repository of the workspace. */
+const SEARCH_HISTORY_KEY = 'gitGraphSidebar.searchHistory';
 /** Global state key and context key of the menus' `when` clauses. */
 const FILE_LAYOUT_KEY = 'gitGraphSidebar.fileLayout';
 
 /** Type only; the session validates the rest. */
 function isReadyMessage(message: unknown): boolean {
   return typeof message === 'object' && message !== null && 'type' in message && message.type === 'ready';
+}
+
+function searchedText(message: unknown): string | undefined {
+  return typeof message === 'object' && message !== null && 'type' in message && message.type === 'search' && isSearchInput(message)
+    ? message.text
+    : undefined;
 }
 
 function postEmptyState(webview: vscode.Webview, reason: NoRepositoryReason): void {

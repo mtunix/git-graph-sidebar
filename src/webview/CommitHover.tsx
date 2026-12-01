@@ -1,23 +1,24 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { CommitDetails, CommitRow, Signature } from '../protocol';
+import type { CommitDetails, Signature } from '../protocol';
 import { fillPlaceholders } from './format';
 import { formatDate, formatNumber, formatRelativeDate, strings } from './l10n';
 import { RefBadge } from './RefBadges';
+import type { ListedCommit } from './rows';
 
 const SHOW_DELAY_MS = 500;
 /** Time to cross from the row onto the card. */
 const HIDE_DELAY_MS = 200;
 
 export interface HoverTarget {
-  readonly commit: CommitRow;
+  readonly commit: ListedCommit;
   /** The row's viewport rectangle when the card opened. */
   readonly anchor: DOMRect;
 }
 
 export interface Hover {
   readonly target: HoverTarget | undefined;
-  readonly enterRow: (commit: CommitRow, row: Element) => void;
+  readonly enterRow: (commit: ListedCommit, row: Element) => void;
   /** The pointer left the row or the card. */
   readonly leave: () => void;
   readonly enterCard: () => void;
@@ -149,7 +150,7 @@ export function CommitHover({
         {stats.files === 1 ? strings.oneFileChanged : fillPlaceholders(strings.filesChanged, [formatNumber(stats.files)])},{' '}
         <span class="additions">+{formatNumber(stats.added)}</span> <span class="deletions">−{formatNumber(stats.removed)}</span>
       </div>
-      {commit.refs.length > 0 && (
+      {'refs' in commit && commit.refs.length > 0 && (
         <>
           <hr />
           <div class="refs">

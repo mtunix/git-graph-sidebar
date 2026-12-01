@@ -13,7 +13,7 @@ import {
 } from '../src/protocol';
 import { FIXTURE_EPOCH_SECONDS, FixtureRepo } from './fixture';
 
-type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex'>>;
+type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex' | 'allBranches'>>;
 
 const plainAuthor = { name: 'Plain', email: 'plain@example.com' };
 
@@ -43,7 +43,7 @@ describe('GraphSession search', () => {
   }
 
   function searchMessage(text: string, toggles: Toggles = {}): SearchMessage {
-    return { type: 'search', id: ++lastSearchId, text, matchCase: false, regex: false, ...toggles };
+    return { type: 'search', id: ++lastSearchId, text, matchCase: false, regex: false, allBranches: false, ...toggles };
   }
 
   function resultsOf(id: number): SearchResultsMessage[] {
@@ -207,6 +207,72 @@ describe('GraphSession search', () => {
     expect(await found('needle')).toEqual(['needle on other']);
   });
 
+  /** The "search all branches" flag of each message of a completed search. */
+  async function allBranchesFlags(text: string, toggles: Toggles = {}): Promise<boolean[]> {
+    const message = searchMessage(text, toggles);
+    await session.handle(message);
+    return resultsOf(message.id).map((r) => r.canSearchAllBranches);
+  }
+
+  it.each<{ readonly filter: RefFilter; readonly flag: boolean }>([
+    { filter: 'auto', flag: true },
+    { filter: ['refs/heads/main'], flag: true },
+    { filter: 'all', flag: false },
+    { filter: ['refs/heads/main', 'refs/heads/other', 'refs/tags/v1'], flag: false },
+  ])('flags "search all branches" iff the ref filter $filter is narrower than All', async ({ filter, flag }) => {
+    await repo.commit('needle');
+    await repo.tag('v1');
+    await repo.branch('other');
+    await repo.checkout('other');
+    await repo.commit('on other');
+    await repo.checkout('main');
+    start({ refFilter: filter });
+
+    expect(await allBranchesFlags('needle')).toEqual([flag, flag, flag]);
+  });
+
+  it('flags no "search all branches" when Auto draws every ref', async () => {
+    await repo.commit('needle');
+    start();
+
+    expect(await allBranchesFlags('needle')).toEqual([false, false, false]);
+  });
+
+  it('flags no "search all branches" when the refs outside the ref filter hold no commit it lacks', async () => {
+    await repo.commit('needle');
+    await repo.tag('v1');
+    await repo.branch('merged');
+    await repo.checkout('merged');
+    await repo.commit('on merged');
+    await repo.checkout('main');
+    await repo.merge('merge', 'merged');
+    start();
+
+    expect(await allBranchesFlags('needle')).toEqual([false, false, false]);
+  });
+
+  it('searches all branches when asked, and flags no broader search', async () => {
+    await repo.commit('root');
+    await repo.branch('other');
+    await repo.checkout('other');
+    await repo.commit('needle on other');
+    await repo.checkout('main');
+    await repo.commit('needle on main');
+    start({ refFilter: ['refs/heads/main'] });
+
+    expect(await found('needle', { allBranches: true })).toEqual(['needle on main', 'needle on other']);
+    expect(await allBranchesFlags('needle', { allBranches: true })).toEqual([false, false, false]);
+  });
+
+  it('keeps a detached HEAD, which is no branch, in a search of all branches', async () => {
+    await repo.commit('root');
+    await repo.checkout('--detach');
+    await repo.commit('needle on detached HEAD');
+    start();
+
+    expect(await found('needle', { allBranches: true })).toEqual(['needle on detached HEAD']);
+  });
+
   it('searches nothing when the ref filter draws no ref', async () => {
     await repo.commit('needle');
     await repo.checkout('--detach');
@@ -243,7 +309,7 @@ describe('GraphSession search', () => {
 
     await Promise.all([session.handle(first), session.handle(second)]);
 
-    expect(resultsOf(first.id)).toEqual([{ type: 'searchResults', id: first.id, rows: [], done: false }]);
+    expect(resultsOf(first.id)).toEqual([]);
     expect(resultsOf(second.id).at(-1)).toMatchObject({ done: true });
   });
 
@@ -350,7 +416,7 @@ describe('GraphSession search', () => {
     await session.handle(message);
 
     expect(resultsOf(message.id)).toEqual([
-      { type: 'searchResults', id: message.id, rows: [], done: true, error: { repeatedPrefix: 'path' } },
+      { type: 'searchResults', id: message.id, rows: [], done: true, error: { repeatedPrefix: 'path' }, canSearchAllBranches: false },
     ]);
   });
 
@@ -420,7 +486,7 @@ describe('GraphSession search', () => {
 
     await session.handle(message);
 
-    expect(resultsOf(message.id)).toEqual([{ type: 'searchResults', id: message.id, rows: [], done: true }]);
+    expect(resultsOf(message.id)).toEqual([{ type: 'searchResults', id: message.id, rows: [], done: true, canSearchAllBranches: false }]);
   });
 
   it('reports a git failure as the search error and rejects', async () => {
@@ -444,7 +510,7 @@ describe('GraphSession search', () => {
     session.dispose();
     await searching;
 
-    expect(resultsOf(message.id)).toEqual([{ type: 'searchResults', id: message.id, rows: [], done: false }]);
+    expect(resultsOf(message.id)).toEqual([]);
   });
 
   describe('Highlight mode', () => {

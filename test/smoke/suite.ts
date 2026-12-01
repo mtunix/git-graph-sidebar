@@ -7,7 +7,7 @@ import { REVISION_SCHEME, toDiffRequest } from '../../src/core/revision';
 import { openDiff, type GraphViewProvider } from '../../src/extension/graphViewProvider';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { clickAt, evaluate, evaluateInView, pressFunctionKey } from './devtools';
+import { clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -336,6 +336,56 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Real keys in the search box; ↑ recalls the query from workspace state through the host.
+async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
+  const box = "view.querySelector('.search-field input')";
+  const row = (subject: string): string => `[...view.querySelectorAll('.subject')].find((s) => s.textContent === ${JSON.stringify(subject)})?.parentElement`;
+  try {
+    await repo.branch('elsewhere');
+    await repo.commit('find me');
+    await repo.checkout('elsewhere');
+    // Outside the graph, which loads files only for its own commits.
+    await repo.commit('find me elsewhere', { files: { 'found.txt': 'f\n' } });
+    await repo.checkout('main');
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await viewReaches(`${row('find me')} !== undefined`, 'commit not listed');
+    await viewReaches(`(${row('find me')}.focus(), view.hasFocus() && view.activeElement === ${row('find me')})`, 'commit row not focused');
+
+    await pressKey('f', 'KeyF', 70, { ctrl: true });
+    await viewReaches(`view.activeElement === ${box}`, 'Ctrl+F did not focus the search box');
+
+    await evaluateInView(`(${box}.value = 'find me', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+    const hint = "view.querySelector('.search-scope')";
+    const narrow = `${hint}?.textContent === 'Search all branches' && ${row('find me elsewhere')} === undefined`;
+    await viewReaches(narrow, 'no hint to search all branches');
+    await graphExtension().exports.handleMessage({ type: 'setRefFilter', filter: 'all' });
+    await viewReaches(`${row('find me elsewhere')} !== undefined && ${hint} === null`, 'search did not follow the ref filter to All');
+    await graphExtension().exports.handleMessage({ type: 'setRefFilter', filter: 'auto' });
+    await viewReaches(narrow, 'search did not follow the ref filter back to Auto');
+    await evaluateInView(`${hint}.click()`);
+    await viewReaches(`${row('find me elsewhere')} !== undefined && ${hint} === null`, 'other branch not searched');
+
+    assert.ok((await openRowMenu(row('find me elsewhere'))).includes('Copy Commit Message'), 'no commit menu on a search result');
+    await pressKey('Escape', 'Escape', 27);
+    await evaluateInView(`${row('find me elsewhere')}.click()`);
+    const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'found.txt')";
+    await viewReaches(`${fileRow} !== undefined`, 'search result not expanded');
+    await evaluateInView(`(${fileRow}.focus(), ${fileRow}.click())`);
+    await visibleEditor((uri) => uri.scheme === REVISION_SCHEME && uri.path === '/found.txt');
+
+    await viewReaches(`view.hasFocus() && view.activeElement === ${fileRow}`, 'result file row not focused');
+    await pressKey('Escape', 'Escape', 27);
+    await viewReaches(`${box}.value === '' && view.querySelector('.row .graph') !== null`, 'Esc on a result did not bring the graph back');
+    await evaluateInView(`${box}.focus()`);
+    await pressKey('ArrowUp', 'ArrowUp', 38);
+    await viewReaches(`${box}.value === 'find me'`, 'ArrowUp did not recall the query');
+  } finally {
+    await evaluateInView(`(${box}.value = '', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 async function visibleEditor(matches: (uri: vscode.Uri) => boolean): Promise<vscode.TextEditor> {
   let editor: vscode.TextEditor | undefined;
   await waitFor(() => (editor = vscode.window.visibleTextEditors.find((e) => matches(e.document.uri))) !== undefined);
@@ -460,6 +510,7 @@ export async function run(): Promise<void> {
     await f7InTheSidebarStartsTheReview(viewRepo);
     await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
+    await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await thePickerSwitchesTheRepository();
   } finally {
