@@ -1,9 +1,19 @@
 import { posix } from 'node:path';
 import * as vscode from 'vscode';
-import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
+import { DEFAULT_PAGE_SIZE, GraphSession, type FileView } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
-import { isRefFilter, type RefFilter, type RefreshMessage, type RepositoryChangedMessage, type SetRefFilterMessage, type SettingsMessage } from '../protocol';
+import {
+  isRefFilter,
+  parseRowMenuCommand,
+  type RefFilter,
+  type RefreshMessage,
+  type RepositoryChangedMessage,
+  type RowMenuContext,
+  type SetRefFilterMessage,
+  type SettingsMessage,
+  type WebviewMessage,
+} from '../protocol';
 import { pickRefFilter } from './refFilterPicker';
 import type { ReviewController } from './reviewController';
 import type { API, GitExtension, Repository } from './vendor/git';
@@ -71,6 +81,18 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
         vscode.Disposable.from(...hosted.subscriptions).dispose();
       });
     });
+  }
+
+  /** Forwards a row menu's command to the session of the view the menu opened in. */
+  handleRowCommand(context: unknown, toMessage: (row: RowMenuContext) => WebviewMessage | undefined): Promise<void> {
+    const parsed = parseRowMenuCommand(context);
+    const message = parsed === undefined ? undefined : toMessage(parsed.row);
+    if (parsed === undefined || message === undefined) {
+      this.logError(new Error(`Unsupported row menu context: ${JSON.stringify(context)}`));
+      return Promise.resolve();
+    }
+    const hosted = [...this.views].find(({ view }) => view.viewType === parsed.webview);
+    return this.forward(hosted?.session, message);
   }
 
   private async openSession(webview: vscode.Webview, subscriptions: vscode.Disposable[]): Promise<GraphSession> {
@@ -169,9 +191,33 @@ function createSession(git: API, repository: Repository, webview: vscode.Webview
       await vscode.env.clipboard.writeText(text);
     },
     (start) => review.start(start),
+    showFile,
   );
   session.showReviewPosition(review.position);
   return session;
+}
+
+async function showFile(file: FileView): Promise<void> {
+  switch (file.kind) {
+    case 'revision':
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.from(toRevisionUri(file.file)));
+      return;
+    case 'workingTree': {
+      const uri = vscode.Uri.file(file.path);
+      if (!file.reveal) {
+        await vscode.commands.executeCommand('vscode.open', uri);
+      } else if (vscode.workspace.getWorkspaceFolder(uri) === undefined) {
+        // The Explorer shows workspace folders only; a repository above the folder has files outside it.
+        void vscode.window.showInformationMessage(vscode.l10n.t('{0} is outside the workspace folders.', file.path));
+      } else {
+        await vscode.commands.executeCommand('revealInExplorer', uri);
+      }
+      return;
+    }
+    case 'missing':
+      void vscode.window.showInformationMessage(vscode.l10n.t('{0} is no longer a file in the working tree.', file.path));
+      return;
+  }
 }
 
 const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';

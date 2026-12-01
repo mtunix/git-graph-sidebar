@@ -3,6 +3,7 @@ import { REVISION_SCHEME } from '../core/revision';
 import { GraphViewProvider } from './graphViewProvider';
 import { ReviewController } from './reviewController';
 import { RevisionContentProvider } from './revisionContentProvider';
+import { registerRowCommands } from './rowMenus';
 
 /** Returns the provider so smoke tests can observe the view. */
 export function activate(context: vscode.ExtensionContext): GraphViewProvider {
@@ -19,6 +20,7 @@ export function activate(context: vscode.ExtensionContext): GraphViewProvider {
     vscode.commands.registerCommand('gitGraphSidebar.fetch', () => provider.fetch()),
     vscode.commands.registerCommand('gitGraphSidebar.nextChange', () => review.next()),
     vscode.commands.registerCommand('gitGraphSidebar.previousChange', () => review.previous()),
+    ...registerRowCommands(provider),
   );
   return provider;
 }

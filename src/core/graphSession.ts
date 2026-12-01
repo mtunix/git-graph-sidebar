@@ -1,8 +1,12 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   GraphColor,
   parseWebviewMessage,
+  type CommitDetails,
   type CommitRef,
+  type FileChange,
   type HistoryRow,
   type HostMessage,
   type RefFilter,
@@ -16,7 +20,7 @@ import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
-import { toDiffRequest, type DiffRequest } from './revision';
+import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { searchHistory } from './search';
 import { compileSearchQuery, parseSearchQuery, type SearchCommit } from './searchQuery';
@@ -30,6 +34,12 @@ export interface GraphSessionOptions {
   /** Auto when absent. */
   readonly refFilter?: RefFilter | undefined;
 }
+
+/** A file for the host to show; `missing`: a repository-relative path that is no longer a file in the working tree. */
+export type FileView =
+  | { readonly kind: 'revision'; readonly file: RevisionFile }
+  | { readonly kind: 'workingTree'; readonly path: string; readonly reveal: boolean }
+  | { readonly kind: 'missing'; readonly path: string };
 
 /** One pass over the history, page by page; the layout continues across pages. */
 interface History {
@@ -59,7 +69,7 @@ interface HistoryGraph {
 const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
 
 /** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`,
- * writes the clipboard through `copy`, starts reviews through `startReview`. */
+ * writes the clipboard through `copy`, starts reviews through `startReview`, shows files through `showFile`. */
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
@@ -75,6 +85,7 @@ export class GraphSession {
     private readonly openDiff: (diff: DiffRequest) => Promise<void>,
     private readonly copy: (text: string) => Promise<void>,
     private readonly startReview: (review: ReviewStart) => Promise<void>,
+    private readonly showFile: (file: FileView) => Promise<void>,
   ) {
     this.filter = options.refFilter ?? 'auto';
   }
@@ -147,26 +158,37 @@ export class GraphSession {
         this.post({ type: 'commitFiles', hash: request.hash, files });
         return;
       }
-      case 'loadCommitDetails': {
-        const { gitPath, repositoryRoot } = this.options;
-        const { files } = await this.filesOf(request.hash);
-        const details = await readCommitDetails(gitPath, repositoryRoot, request.hash, files, this.lifetime.signal);
-        this.post({ type: 'commitDetails', hash: request.hash, details });
+      case 'loadCommitDetails':
+        this.post({ type: 'commitDetails', hash: request.hash, details: await this.detailsOf(request.hash) });
         return;
-      }
       case 'copyHash':
         await this.copy(request.hash);
         return;
+      case 'copyMessage':
+        await this.copy((await this.detailsOf(request.hash)).message);
+        return;
       case 'openDiff': {
         const { hash, path, preview } = request;
-        const { parent, files } = await this.filesOf(hash);
-        const file = files.find((f) => f.path === path);
-        if (file === undefined) {
-          throw new Error(`${path} is not changed by ${hash}`);
-        }
-        await this.openDiff(toDiffRequest(this.options.repositoryRoot, hash, parent, file, preview));
+        await this.openDiff(toDiffRequest(this.options.repositoryRoot, hash, ...(await this.changeOf(hash, path)), preview));
         return;
       }
+      case 'openFile': {
+        if (request.at === 'workingTree') {
+          await this.showWorkingTreeFile(request.hash, request.path, false);
+          return;
+        }
+        const { left, right } = toDiffRequest(this.options.repositoryRoot, request.hash, ...(await this.changeOf(request.hash, request.path)), true);
+        // A deleted file's commit side is empty; its parent side is the last version.
+        await this.showFile({ kind: 'revision', file: right.revision === undefined ? left : right });
+        return;
+      }
+      case 'revealFile':
+        await this.showWorkingTreeFile(request.hash, request.path, true);
+        return;
+      case 'copyPath':
+        await this.changeOf(request.hash, request.path);
+        await this.copy(request.path);
+        return;
       case 'startReview': {
         const { parent, files } = await this.filesOf(request.hash);
         const effect = start(files.map((f) => f.path), request.path);
@@ -179,6 +201,28 @@ export class GraphSession {
         await this.search(request);
         return;
     }
+  }
+
+  /** The first parent and the change of `path`; rejects a path the commit did not change, so no other file is reached. */
+  private async changeOf(hash: string, path: string): Promise<[parent: string | undefined, file: FileChange]> {
+    const { parent, files } = await this.filesOf(hash);
+    const file = files.find((f) => f.path === path);
+    if (file === undefined) {
+      throw new Error(`${path} is not changed by ${hash}`);
+    }
+    return [parent, file];
+  }
+
+  private async showWorkingTreeFile(hash: string, path: string, reveal: boolean): Promise<void> {
+    await this.changeOf(hash, path);
+    const absolute = join(this.options.repositoryRoot, path);
+    await this.showFile((await isFile(absolute)) ? { kind: 'workingTree', path: absolute, reveal } : { kind: 'missing', path });
+  }
+
+  private async detailsOf(hash: string): Promise<CommitDetails> {
+    const { gitPath, repositoryRoot } = this.options;
+    const { files } = await this.filesOf(hash);
+    return readCommitDetails(gitPath, repositoryRoot, hash, files, this.lifetime.signal);
   }
 
   private filesOf(hash: string): Promise<CommitFiles> {
@@ -401,6 +445,17 @@ function graphColorMap(refs: RepositoryRefs, drawn: readonly HistoryRef[]): Map<
     }
   }
   return colorMap;
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 type Commit = ISCMHistoryItem & {

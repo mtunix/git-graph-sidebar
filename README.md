@@ -23,7 +23,8 @@ Node, npm, git.
 Layers:
 
 - `src/core/`: graph session and review navigator. No `vscode`; owns git and view state.
-- `src/extension/`: `vscode` glue. Forwards webview messages to the session; reads only `ready`, to post settings.
+- `src/extension/`: `vscode` glue. Forwards webview messages, and row menu commands as messages, to the session; reads
+  only `ready`, to post settings.
   Webview strings are localised here (`webviewStrings.ts`, literal `l10n.t` calls for the export tool) and embedded in
   the HTML.
 - `src/webview/`: Preact. Renders state, posts intents.

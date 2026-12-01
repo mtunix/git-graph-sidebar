@@ -123,6 +123,36 @@
         "title": "%command.previousChange%",
         "category": "%command.category%",
         "icon": "$(arrow-up)"
+      },
+      {
+        "command": "gitGraphSidebar.copyCommitHash",
+        "title": "%command.copyCommitHash%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.copyCommitMessage",
+        "title": "%command.copyCommitMessage%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.openFileAtRevision",
+        "title": "%command.openFileAtRevision%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.openCurrentFile",
+        "title": "%command.openCurrentFile%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.revealFileInExplorer",
+        "title": "%command.revealFileInExplorer%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.copyRelativePath",
+        "title": "%command.copyRelativePath%",
+        "category": "%command.category%"
       }
     ],
     "menus": {
@@ -175,6 +205,62 @@
         {
           "command": "gitGraphSidebar.previousChange",
           "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        },
+        {
+          "command": "gitGraphSidebar.copyCommitHash",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.copyCommitMessage",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.openFileAtRevision",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.openCurrentFile",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.revealFileInExplorer",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.copyRelativePath",
+          "when": "false"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "gitGraphSidebar.copyCommitHash",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "gitGraphSidebar.copyCommitMessage",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",
+          "group": "1_copy@2"
+        },
+        {
+          "command": "gitGraphSidebar.openFileAtRevision",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitGraphSidebar.openCurrentFile",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == file",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gitGraphSidebar.revealFileInExplorer",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == file",
+          "group": "2_reveal@1"
+        },
+        {
+          "command": "gitGraphSidebar.copyRelativePath",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == file",
+          "group": "6_copypath@1"
         }
       ]
     },

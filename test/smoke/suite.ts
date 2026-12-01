@@ -7,7 +7,7 @@ import { REVISION_SCHEME, toDiffRequest } from '../../src/core/revision';
 import { openDiff, type GraphViewProvider } from '../../src/extension/graphViewProvider';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { evaluate, evaluateInView, pressFunctionKey } from './devtools';
+import { clickAt, evaluate, evaluateInView, pressFunctionKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -170,6 +170,68 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Items of the open context menu; the workbench renders it, possibly inside a shadow root.
+const MENU_ITEMS = `[document, ...[...document.querySelectorAll('*')].flatMap((e) => (e.shadowRoot ? [e.shadowRoot] : []))]
+  .flatMap((root) => [...root.querySelectorAll('.monaco-menu .action-menu-item')])`;
+
+const ROW_MENU_LABELS: readonly unknown[] = [
+  'Copy Commit Hash',
+  'Copy Commit Message',
+  'Open File at Revision',
+  'Open Current File',
+  'Reveal in Explorer',
+  'Copy Relative Path',
+];
+
+/** Right-clicks `row` the way the view's own `contextmenu` event reaches VS Code; returns the menu's row item labels.
+ * Other extensions and the workbench (chat) add items to every webview's menu. */
+async function openRowMenu(row: string): Promise<unknown[]> {
+  await evaluateInView(`(row => {
+    const { left, top } = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10 }));
+  })(${row})`);
+  const labels = `${MENU_ITEMS}.map((item) => item.querySelector('.action-label')?.textContent)`;
+  let shown: unknown[] = [];
+  await waitFor(async () => {
+    const value = await evaluate(labels);
+    shown = Array.isArray(value) ? value : [];
+    return shown.length > 0;
+  });
+  return shown.filter((label) => ROW_MENU_LABELS.includes(label));
+}
+
+async function clickMenuItem(label: string): Promise<void> {
+  const center = await evaluate(`(item => item && (({ left, top, width, height }) => [left + width / 2, top + height / 2])(item.getBoundingClientRect()))(
+    ${MENU_ITEMS}.find((item) => item.querySelector('.action-label')?.textContent === ${JSON.stringify(label)}))`);
+  assert.ok(Array.isArray(center) && typeof center[0] === 'number' && typeof center[1] === 'number', `no menu item ${label}`);
+  // A menu ignores clicks right after it opens.
+  await sleep(500);
+  await clickAt(center[0], center[1]);
+}
+
+// Real context menus from the manifest's `webview/context` items, opened on rows and acting on them.
+async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
+  try {
+    await repo.commit('menu me', { files: { 'menu.txt': 'm\n' } });
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'menu me')?.parentElement";
+    await viewReaches(`${row} !== undefined`, 'commit not listed');
+
+    assert.deepEqual(await openRowMenu(row), ['Copy Commit Hash', 'Copy Commit Message']);
+
+    await evaluateInView(`${row}.click()`);
+    const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'menu.txt')";
+    await viewReaches(`${fileRow} !== undefined`, 'commit not expanded');
+    assert.deepEqual(await openRowMenu(fileRow), ['Open File at Revision', 'Open Current File', 'Reveal in Explorer', 'Copy Relative Path']);
+    await clickMenuItem('Open Current File');
+
+    await visibleEditor((uri) => uri.scheme === 'file' && uri.fsPath === join(repo.path, 'menu.txt'));
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 async function visibleEditor(matches: (uri: vscode.Uri) => boolean): Promise<vscode.TextEditor> {
   let editor: vscode.TextEditor | undefined;
   await waitFor(() => (editor = vscode.window.visibleTextEditors.find((e) => matches(e.document.uri))) !== undefined);
@@ -292,6 +354,7 @@ export async function run(): Promise<void> {
     await openInGit(viewRepo);
     await clickingAFileOpensAPreviewDiff(viewRepo);
     await f7InTheSidebarStartsTheReview(viewRepo);
+    await rowMenusActOnTheirRow(viewRepo);
   } finally {
     await viewRepo.dispose();
   }
