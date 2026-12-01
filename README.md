@@ -39,6 +39,17 @@ repos with fixed authors and dates.
 `media/icon.png` is rendered from `media/icon.svg`:
 `inkscape media/icon.svg --export-type=png --export-filename=media/icon.png -w 256 -h 256`.
 
+## Keybindings
+
+F7 / Shift+F7 step through a commit's changes across files, only in this extension's diffs. Another extension
+binding F7 in every diff (the IntelliJ IDEA Keybindings keymap binds it to `workbench.action.compareEditor.nextChange`,
+which stays in one file) can win, since VS Code orders extension keybindings by load. User keybindings always win:
+
+```json
+{ "key": "f7", "command": "gitGraphSidebar.nextChange", "when": "isInDiffEditor && resourceScheme == git-graph-sidebar" },
+{ "key": "shift+f7", "command": "gitGraphSidebar.previousChange", "when": "isInDiffEditor && resourceScheme == git-graph-sidebar" }
+```
+
 ## Releasing
 
 Bump `version` in `package.json`, merge, push the tag `v<version>`. `.github/workflows/release.yml` reruns CI, fails
