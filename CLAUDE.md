@@ -100,8 +100,14 @@ For the next reader of the code, never the reviewer of the diff. Most functions 
 
 ## Commits
 
-Subject only by default; when it can't carry it, the body is one line of comma-separated short
-labels. No trailers, no tool attribution.
+Subject `#<issue>: <summary>`, the GitHub issue number. Subject only by default; when it can't carry
+it, the body is one line of comma-separated short labels. No trailers, no tool attribution.
+
+```
+#12: Render branch lanes in the sidebar
+
+Lane colours, Merge edges, Collapsed history, Scroll to HEAD
+```
 
 ## Agent skills
 
