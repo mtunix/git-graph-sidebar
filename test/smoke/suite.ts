@@ -8,7 +8,7 @@ import type { GraphViewProvider } from '../../src/extension/graphViewProvider';
 import { openDiff } from '../../src/extension/openDiff';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey, pressNamedKey } from './devtools';
+import { bringWindowToFront, clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey, pressNamedKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -583,6 +583,9 @@ async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
 
 /** Entry point called by @vscode/test-electron inside the extension host. */
 export async function run(): Promise<void> {
+  // Webview focus, context menus and the diff editors' F7 need the window to hold the focus of the shared display.
+  await bringWindowToFront();
+  assert.ok(await waitFor(async () => (await evaluate('document.hasFocus()')) === true), 'VS Code window did not get the focus');
   await viewIsShownInSourceControlByDefault();
   await viewMovesWithTheLocationSetting();
   // The launch opens no folder, so the view shows the first repository built-in Git opens: this one.
