@@ -7,7 +7,7 @@ import { REVISION_SCHEME, toDiffRequest } from '../../src/core/revision';
 import { openDiff, type GraphViewProvider } from '../../src/extension/graphViewProvider';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { evaluate, pressFunctionKey } from './devtools';
+import { evaluate, evaluateInView, pressFunctionKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -67,17 +67,18 @@ async function partHasAction(part: 'activitybar' | 'sidebar', label: string): Pr
   return Array.isArray(labels) && labels.includes(label);
 }
 
-// Posts the message the webview's click handler posts. The launch opens no folder, so the view resolved by the
-// test above waits for the first repository built-in Git opens: this fixture.
-async function clickingAFileOpensAPreviewDiff(): Promise<void> {
-  const repo = await FixtureRepo.create();
+async function openInGit(repo: FixtureRepo): Promise<void> {
+  const git = vscode.extensions.getExtension<GitExtension>('vscode.git');
+  assert.ok(git);
+  await git.exports.getAPI(1).openRepository(vscode.Uri.file(repo.path));
+}
+
+// Posts the message the webview's click handler posts.
+async function clickingAFileOpensAPreviewDiff(repo: FixtureRepo): Promise<void> {
   const path = 'dir #1/a b?.txt';
   try {
     await repo.commit('add', { files: { [path]: 'old\n' } });
     const hash = await repo.commit('edit', { files: { [path]: 'new\n' } });
-    const git = vscode.extensions.getExtension<GitExtension>('vscode.git');
-    assert.ok(git);
-    await git.exports.getAPI(1).openRepository(vscode.Uri.file(repo.path));
 
     await graphExtension().exports.handleMessage({ type: 'openDiff', hash, path, preview: true });
 
@@ -94,7 +95,65 @@ async function clickingAFileOpensAPreviewDiff(): Promise<void> {
     await assert.rejects(Promise.resolve(vscode.workspace.openTextDocument(elsewhere)), /Not a repository open in Git/);
   } finally {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await repo.dispose();
+  }
+}
+
+async function viewReaches(condition: string, message: string): Promise<void> {
+  let failure = '';
+  for (let tries = 0; tries < 40; tries++) {
+    try {
+      if ((await evaluateInView(condition)) === true) {
+        return;
+      }
+    } catch (error) {
+      // A view being shown has no DevTools target yet.
+      failure = ` (${error instanceof Error ? error.message : JSON.stringify(error)})`;
+    }
+    await sleep(250);
+  }
+  assert.fail(`${message}: ${condition}${failure}`);
+}
+
+// Real F7 on a focused commit row, then on a clicked file row; the view marks each file the review moves to.
+async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
+  try {
+    await repo.commit('add', { files: { 'a.txt': TEN_LINES, 'b.txt': TEN_LINES } });
+    const hash = await repo.commit('review me', { files: { 'a.txt': TEN_LINES.replace('l3', 'L3'), 'b.txt': TEN_LINES.replace('l6', 'L6') } });
+    const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
+    // Shown again, the view starts a session that loads the new commits.
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'review me')?.parentElement";
+    await viewReaches(`${row} !== undefined`, 'commit not listed');
+
+    await viewReaches(`(${row}.focus(), view.hasFocus() && view.activeElement === ${row})`, 'commit row not focused');
+    await pressFunctionKey(7);
+
+    await viewReaches("view.querySelectorAll('.row.file').length === 2", 'commit not expanded');
+    await cursorReaches(await visibleEditor(revisionOf('/a.txt')), 2);
+    const current = "view.querySelector('.row.current .name')?.textContent";
+    await viewReaches(`${current} === 'a.txt'`, 'first file not marked');
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(revisionOf('/b.txt')), 5);
+    await viewReaches(`${current} === 'b.txt'`, 'next file not marked');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await viewReaches(`${current} === undefined`, 'file still marked after its diff closed');
+
+    const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'b.txt')";
+    // A mouse click focuses the row before its click handler runs.
+    await viewReaches(`(${fileRow}.focus(), view.hasFocus() && view.activeElement === ${fileRow})`, 'file row not focused');
+    await evaluateInView(`${fileRow}.click()`);
+    await visibleEditor(revisionOf('/b.txt'));
+    await sleep(500);
+    assert.equal(await evaluateInView(`view.hasFocus() && view.activeElement === ${fileRow}`), true, 'clicked file row lost focus to its diff');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await evaluateInView(`${fileRow}.focus()`);
+    await pressFunctionKey(7);
+
+    await cursorReaches(await visibleEditor(revisionOf('/b.txt')), 5);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   }
 }
 
@@ -109,6 +168,18 @@ async function cursorReaches(editor: vscode.TextEditor, line: number): Promise<v
   assert.ok(await waitFor(() => editor.selection.active.line === line), `cursor on ${String(editor.selection.active.line)}, not ${String(line)}`);
 }
 
+/** Whether the active editor title comes to show the ↑/↓ buttons (`shown`) or not. */
+async function waitForChangeButtons(shown: boolean): Promise<boolean> {
+  const query = "document.querySelector('.editor-group-container.active .editor-actions .codicon-arrow-down') !== null";
+  for (let tries = 0; tries < 20; tries++) {
+    if ((await evaluate(query)) === shown) {
+      return true;
+    }
+    await sleep(250);
+  }
+  return false;
+}
+
 // Real key presses: only the keybinding service evaluates the `when` clauses.
 async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
   const repo = await FixtureRepo.create();
@@ -117,14 +188,13 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
     const hash = await repo.commit('edit', {
       files: { 'a.txt': TEN_LINES.replace('l2', 'L2').replace('l8', 'L8'), 'b.txt': TEN_LINES.replace('l5', 'L5') },
     });
-    const git = vscode.extensions.getExtension<GitExtension>('vscode.git');
-    assert.ok(git);
-    await git.exports.getAPI(1).openRepository(vscode.Uri.file(repo.path));
+    await openInGit(repo);
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
 
     // The view's session belongs to the first test's repository, so the diff opens the way the session opens it.
     await openDiff(toDiffRequest(repo.path, hash, parent, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
+    assert.ok(await waitForChangeButtons(true), 'no change buttons in the title of an extension diff');
     a.selection = new vscode.Selection(0, 0, 0, 0);
     await pressFunctionKey(7);
     await cursorReaches(a, 1);
@@ -149,6 +219,7 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
     const right = vscode.Uri.file(join(repo.path, 'right.txt'));
     await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(join(repo.path, 'left.txt')), right);
     const plain = await visibleEditor((uri) => uri.toString() === right.toString());
+    assert.ok(await waitForChangeButtons(false), 'change buttons in the title of a diff of another scheme');
     plain.selection = new vscode.Selection(0, 0, 0, 0);
     // VS Code's Go to Next Change; it does nothing until the diff editor has computed the diff.
     for (let tries = 0; tries < 40 && plain.selection.active.line !== 4; tries++) {
@@ -172,10 +243,45 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
   }
 }
 
+// Two commands in one turn: the second arms the hint before the selection event of the first's cursor move arrives.
+async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
+  const repo = await FixtureRepo.create();
+  try {
+    const parent = await repo.commit('add', { files: { 'a.txt': TEN_LINES, 'b.txt': TEN_LINES } });
+    const hash = await repo.commit('edit', {
+      files: { 'a.txt': TEN_LINES.replace('l2', 'L2').replace('l8', 'L8'), 'b.txt': TEN_LINES.replace('l5', 'L5') },
+    });
+    await openInGit(repo);
+    const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
+    await openDiff(toDiffRequest(repo.path, hash, parent, { status: 'M', path: 'a.txt' }, true));
+    const a = await visibleEditor(revisionOf('/a.txt'));
+    a.selection = new vscode.Selection(2, 0, 2, 0);
+    await sleep(500);
+
+    await Promise.all([vscode.commands.executeCommand('gitGraphSidebar.nextChange'), vscode.commands.executeCommand('gitGraphSidebar.nextChange')]);
+    await sleep(500);
+    await vscode.commands.executeCommand('gitGraphSidebar.nextChange');
+
+    await cursorReaches(await visibleEditor(revisionOf('/b.txt')), 4);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await repo.dispose();
+  }
+}
+
 /** Entry point called by @vscode/test-electron inside the extension host. */
 export async function run(): Promise<void> {
   await viewIsShownInSourceControlByDefault();
   await viewMovesWithTheLocationSetting();
-  await clickingAFileOpensAPreviewDiff();
+  // The launch opens no folder, so the views resolved above wait for the first repository built-in Git opens: this one.
+  const viewRepo = await FixtureRepo.create();
+  try {
+    await openInGit(viewRepo);
+    await clickingAFileOpensAPreviewDiff(viewRepo);
+    await f7InTheSidebarStartsTheReview(viewRepo);
+  } finally {
+    await viewRepo.dispose();
+  }
   await f7StepsOnlyInExtensionDiffs();
+  await theCursorMoveOfAStepKeepsTheNextHintArmed();
 }

@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PROTOCOL_VERSION, type CommitDetails, type CommitRow, type FileChange, type HostMessage } from '../protocol';
+import { PROTOCOL_VERSION, type CommitDetails, type CommitRow, type FileChange, type HostMessage, type ReviewFileMessage } from '../protocol';
 import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate } from './l10n';
@@ -20,6 +20,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const hover = useHover();
+  const [reviewFile, setReviewFile] = useState<ReviewFileMessage['file']>();
 
   const saveState = useCallback(
     (patch: Partial<WebviewState>): void => {
@@ -52,6 +53,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'settings':
           setShowAuthorAndDate(message.showAuthorAndDate);
+          break;
+        case 'reviewFile':
+          setReviewFile(message.file);
           break;
       }
     };
@@ -94,6 +98,22 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     vscode.postMessage({ type: 'openDiff', hash, path, preview });
   };
 
+  // Rows take focus on click only (tabIndex -1) until #18's keyboard navigation.
+  const startReviewOnF7 = (hash: string, path?: string): ((event: KeyboardEvent) => void) => (event) => {
+    if (event.key !== 'F7' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (path !== undefined) {
+      vscode.postMessage({ type: 'startReview', hash, path });
+      return;
+    }
+    // The review's file is marked in the commit's file list.
+    if (!expanded.has(hash)) {
+      toggle(hash);
+    }
+    vscode.postMessage({ type: 'startReview', hash });
+  };
+
   const loadNextPage = useCallback(() => {
     vscode.postMessage({ type: 'loadNextPage' });
   }, [vscode]);
@@ -116,9 +136,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           row.kind === 'commit' ? (
             <li
               class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
+              tabIndex={-1}
               onClick={() => {
                 toggle(row.commit.hash);
               }}
+              onKeyDown={startReviewOnF7(row.commit.hash)}
               onMouseEnter={(event) => {
                 hover.enterRow(row.commit, event.currentTarget);
               }}
@@ -138,9 +160,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
             <FileRow
               commit={row.commit}
               file={row.file}
+              current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
               onOpen={(preview) => {
                 openDiff(row.commit.hash, row.file.path, preview);
               }}
+              onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
             />
           )
         }
@@ -171,16 +195,23 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 function FileRow({
   commit: { graph },
   file,
+  current,
   onOpen,
+  onKeyDown,
 }: {
   readonly commit: CommitRow;
   readonly file: FileChange;
+  /** Shown in the review's diff. */
+  readonly current: boolean;
   readonly onOpen: (preview: boolean) => void;
+  readonly onKeyDown: (event: KeyboardEvent) => void;
 }): JSX.Element {
   const slash = file.path.lastIndexOf('/');
   return (
     <li
-      class="row file"
+      class={current ? 'row file current' : 'row file'}
+      aria-current={current}
+      tabIndex={-1}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
         onOpen(true);
@@ -188,6 +219,7 @@ function FileRow({
       onDblClick={() => {
         onOpen(false);
       }}
+      onKeyDown={onKeyDown}
     >
       {/* The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. */}
       <LanePlaceholder

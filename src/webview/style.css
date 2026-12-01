@@ -43,6 +43,18 @@ body {
   text-overflow: ellipsis;
 }
 
+.row:focus {
+  outline: 1px solid var(--vscode-list-focusOutline);
+  outline-offset: -1px;
+}
+
+/* The review's file, coloured like Explorer's active file in an unfocused tree. */
+.row.current,
+.row.current:hover {
+  color: var(--vscode-list-inactiveSelectionForeground);
+  background-color: var(--vscode-list-inactiveSelectionBackground);
+}
+
 /*---------------------------------------------------------------------------------------------
  *  Graph rules below: Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See ThirdPartyNotices.txt in the project root for license information.

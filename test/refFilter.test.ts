@@ -17,6 +17,7 @@ describe('GraphSession ref filter', () => {
       (message) => messages.push(message),
       () => Promise.resolve(),
       () => Promise.resolve(),
+      () => Promise.resolve(),
     );
   }
 

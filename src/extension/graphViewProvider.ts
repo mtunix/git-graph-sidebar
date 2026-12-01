@@ -5,6 +5,7 @@ import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
 import { isRefFilter, type RefFilter, type SetRefFilterMessage, type SettingsMessage } from '../protocol';
 import { pickRefFilter } from './refFilterPicker';
+import type { ReviewController } from './reviewController';
 import type { API, GitExtension, Repository } from './vendor/git';
 import { webviewStrings } from './webviewStrings';
 
@@ -24,6 +25,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     private readonly extensionUri: vscode.Uri,
     private readonly workspaceState: vscode.Memento,
     private readonly log: vscode.LogOutputChannel,
+    private readonly review: ReviewController,
   ) {}
 
   get visible(): boolean {
@@ -35,7 +37,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     view.webview.html = renderHtml(view.webview, dist);
 
-    const hosted: HostedView = { view, session: createSession(view.webview, this.workspaceState).catch(this.logError) };
+    const hosted: HostedView = { view, session: createSession(view.webview, this.workspaceState, this.review).catch(this.logError) };
     this.views.add(hosted);
     view.webview.onDidReceiveMessage((message: unknown) => {
       // Every load of the webview, also after it was hidden, starts with `ready`.
@@ -49,8 +51,14 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
         postSettings(view.webview);
       }
     });
+    const positionListener = this.review.onDidChangePosition((position) => {
+      void hosted.session.then((s) => {
+        s?.showReviewPosition(position);
+      });
+    });
     view.onDidDispose(() => {
       settingsListener.dispose();
+      positionListener.dispose();
       this.views.delete(hosted);
       void hosted.session.then((s) => {
         s?.dispose();
@@ -100,11 +108,11 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   };
 }
 
-async function createSession(webview: vscode.Webview, workspaceState: vscode.Memento): Promise<GraphSession> {
+async function createSession(webview: vscode.Webview, workspaceState: vscode.Memento, review: ReviewController): Promise<GraphSession> {
   const git = await gitApi();
   const repository = await selectedRepository(git);
   const repositoryRoot = repository.rootUri.fsPath;
-  return new GraphSession(
+  const session = new GraphSession(
     {
       repositoryRoot,
       gitPath: git.git.path,
@@ -112,11 +120,15 @@ async function createSession(webview: vscode.Webview, workspaceState: vscode.Mem
       refFilter: storedRefFilter(workspaceState, refFilterKey(repositoryRoot)),
     },
     (message) => void webview.postMessage(message),
-    openDiff,
+    // A click keeps focus in the view, like a single click in the built-in trees; a double click pins and focuses.
+    (diff) => openDiff(diff, { preserveFocus: diff.preview }),
     async (text) => {
       await vscode.env.clipboard.writeText(text);
     },
+    (start) => review.start(start),
   );
+  session.showReviewPosition(review.position);
+  return session;
 }
 
 const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';
@@ -148,11 +160,11 @@ function pageSize(): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_PAGE_SIZE;
 }
 
-/** `selection` places the cursor in the modified side. */
-export async function openDiff({ commit, left, right, preview }: DiffRequest, selection?: vscode.Range): Promise<void> {
+/** `options.selection` places the cursor in the modified side. */
+export async function openDiff({ commit, left, right, preview }: DiffRequest, options: Omit<vscode.TextDocumentShowOptions, 'preview'> = {}): Promise<void> {
   const title = vscode.l10n.t('{0} ({1})', posix.basename(right.path), shortHash(commit));
-  const options: vscode.TextDocumentShowOptions = selection === undefined ? { preview } : { preview, selection };
-  await vscode.commands.executeCommand('vscode.diff', vscode.Uri.from(toRevisionUri(left)), vscode.Uri.from(toRevisionUri(right)), title, options);
+  const showOptions: vscode.TextDocumentShowOptions = { ...options, preview };
+  await vscode.commands.executeCommand('vscode.diff', vscode.Uri.from(toRevisionUri(left)), vscode.Uri.from(toRevisionUri(right)), title, showOptions);
 }
 
 export async function gitApi(): Promise<API> {

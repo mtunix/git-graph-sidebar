@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openAt, step, type FileEnd, type ReviewCommand, type ReviewEffect, type ReviewState } from '../src/core/reviewNavigator';
+import { openAt, start, step, type FileEnd, type ReviewCommand, type ReviewEffect, type ReviewState } from '../src/core/reviewNavigator';
 
 const next: ReviewCommand = { type: 'next' };
 const previous: ReviewCommand = { type: 'previous' };
@@ -69,5 +69,19 @@ describe('openAt', () => {
       effect: { type: 'moveCursor', line },
       state: { paths: ['a.ts', 'b.ts'], index: 1, changes, cursorLine: line, hint: undefined },
     });
+  });
+});
+
+describe('start', () => {
+  it.each<[string, string | undefined, ReviewEffect]>([
+    ['the first file from a focused commit', undefined, { type: 'openFile', index: 0, at: 'first' }],
+    ['a focused file at its first change', 'b.ts', { type: 'openFile', index: 1, at: 'first' }],
+    ['nothing from a file the commit does not change', 'z.ts', { type: 'none' }],
+  ])('opens %s', (_, path, effect) => {
+    expect(start(['a.ts', 'b.ts', 'c.ts'], path)).toEqual(effect);
+  });
+
+  it('opens nothing for a commit without files', () => {
+    expect(start([], undefined)).toEqual({ type: 'none' });
   });
 });
