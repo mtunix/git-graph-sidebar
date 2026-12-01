@@ -29,7 +29,7 @@ export class RevisionContentProvider implements vscode.TextDocumentContentProvid
 }
 
 /** Waits for built-in Git's initial repository scan, so diff tabs restored on startup still resolve. */
-async function openRepositoryRoots(git: API): Promise<string[]> {
+export async function openRepositoryRoots(git: API): Promise<string[]> {
   if (git.state === 'uninitialized') {
     await new Promise<void>((resolve) => {
       const listener = git.onDidChangeState(() => {

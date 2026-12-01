@@ -2,5 +2,8 @@
   "description": "Commit graph in the sidebar.",
   "view.graph.name": "Git Graph",
   "config.title": "Git Graph Sidebar",
-  "config.pageSize.description": "Commits loaded per page as you scroll the graph."
+  "config.pageSize.description": "Commits loaded per page as you scroll the graph.",
+  "command.category": "Git Graph Sidebar",
+  "command.nextChange": "Next Change",
+  "command.previousChange": "Previous Change"
 }

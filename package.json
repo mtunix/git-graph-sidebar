@@ -42,7 +42,53 @@
           "name": "%view.graph.name%"
         }
       ]
-    }
+    },
+    "commands": [
+      {
+        "command": "gitGraphSidebar.nextChange",
+        "title": "%command.nextChange%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.previousChange",
+        "title": "%command.previousChange%",
+        "category": "%command.category%"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "gitGraphSidebar.nextChange",
+          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        },
+        {
+          "command": "gitGraphSidebar.previousChange",
+          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "gitGraphSidebar.nextChange",
+        "key": "f7",
+        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+      },
+      {
+        "command": "gitGraphSidebar.previousChange",
+        "key": "shift+f7",
+        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+      },
+      {
+        "command": "gitGraphSidebar.nextChange",
+        "key": "alt+f5",
+        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+      },
+      {
+        "command": "gitGraphSidebar.previousChange",
+        "key": "shift+alt+f5",
+        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+      }
+    ]
   },
   "scripts": {
     "build": "node scripts/build.mjs",

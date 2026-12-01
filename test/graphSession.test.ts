@@ -312,12 +312,12 @@ describe('GraphSession', () => {
       ]);
     });
 
-    it('diffs a deleted file against an empty right side', async () => {
+    it('diffs a deleted file against an empty right side that names the commit', async () => {
       expect(await open('del.txt')).toEqual([
         {
           commit: hash,
           left: { repositoryRoot: repo.path, revision: parent, path: 'del.txt' },
-          right: { repositoryRoot: repo.path, path: 'del.txt' },
+          right: { repositoryRoot: repo.path, path: 'del.txt', commit: hash },
           preview: true,
         },
       ]);

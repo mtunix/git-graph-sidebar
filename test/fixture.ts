@@ -16,6 +16,9 @@ export const DEFAULT_AUTHOR: Identity = { name: 'Ada Lovelace', email: 'ada@exam
 /** First fixture timestamp, 2024-01-01T00:00:00Z; each commit, merge and annotated tag advances it by a minute. */
 export const FIXTURE_EPOCH_SECONDS = 1_704_067_200;
 
+/** Lines `l1`…`l10`; tests edit single lines of it. */
+export const TEN_LINES = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n';
+
 export interface CommitOptions {
   /** Path → content; `null` deletes the file. */
   readonly files?: Readonly<Record<string, string | null>>;
