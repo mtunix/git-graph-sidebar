@@ -7,11 +7,17 @@ import { isRefFilter, type RefFilter, type SetRefFilterMessage } from '../protoc
 import { pickRefFilter } from './refFilterPicker';
 import type { API, GitExtension, Repository } from './vendor/git';
 
-/** Hosts the webview and pipes its messages to a GraphSession for the built-in Git's selected repository. */
+interface HostedView {
+  readonly view: vscode.WebviewView;
+  readonly session: Promise<GraphSession | undefined>;
+}
+
+/** Hosts each graph webview and pipes its messages to its own GraphSession for the built-in Git's selected repository. */
 export class GraphViewProvider implements vscode.WebviewViewProvider {
-  static readonly viewId = 'gitGraphSidebar.graph';
-  private view: vscode.WebviewView | undefined;
-  private session: Promise<GraphSession | undefined> = Promise.resolve(undefined);
+  /** Source Control view, Activity Bar view; `when` clauses on `gitGraphSidebar.location` show one. */
+  static readonly viewIds = ['gitGraphSidebar.graph', 'gitGraphSidebar.activityBarGraph'] as const;
+  /** In resolution order; the last one is live. */
+  private readonly views = new Set<HostedView>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -20,29 +26,37 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   ) {}
 
   get visible(): boolean {
-    return this.view?.visible === true;
+    return [...this.views].some(({ view }) => view.visible);
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
-    this.view = view;
     const dist = vscode.Uri.joinPath(this.extensionUri, 'dist');
     view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     view.webview.html = renderHtml(view.webview, dist);
 
-    const session = createSession(view.webview, this.workspaceState).catch(this.logError);
-    this.session = session;
-    view.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(message));
+    const hosted: HostedView = { view, session: createSession(view.webview, this.workspaceState).catch(this.logError) };
+    this.views.add(hosted);
+    view.webview.onDidReceiveMessage((message: unknown) => this.forward(hosted.session, message));
     view.onDidDispose(() => {
-      void session.then((s) => {
+      this.views.delete(hosted);
+      void hosted.session.then((s) => {
         s?.dispose();
       });
     });
   }
 
-  /** Where webview messages go; smoke tests post here to stand in for clicks. */
-  async handleMessage(message: unknown): Promise<void> {
+  /** Forwards to the live view's session; smoke tests post here to stand in for clicks. */
+  handleMessage(message: unknown): Promise<void> {
+    return this.forward(this.liveSession(), message);
+  }
+
+  private liveSession(): Promise<GraphSession | undefined> | undefined {
+    return [...this.views].at(-1)?.session;
+  }
+
+  private async forward(session: Promise<GraphSession | undefined> | undefined, message: unknown): Promise<void> {
     try {
-      await (await this.session)?.handle(message);
+      await (await session)?.handle(message);
     } catch (error) {
       this.logError(error);
     }
@@ -54,7 +68,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async pickAndApplyRefFilter(): Promise<void> {
-    const session = await this.session;
+    const session = await this.liveSession();
     if (session === undefined) {
       return;
     }
