@@ -279,13 +279,16 @@ export interface ReviewFileMessage {
 /** A Filter-mode search result: a flat row without lanes. */
 export type SearchResultRow = Pick<CommitRow, 'hash' | 'subject' | 'author' | 'authorDate'>;
 
+/** Why a search failed: git's or the regular expression engine's own message, or a prefix given twice that git takes once. */
+export type SearchError = { readonly message: string } | { readonly repeatedPrefix: string };
+
 /** Host → webview: matches found since the previous `searchResults` of the same search, newest first. */
 export interface SearchResultsMessage {
   readonly type: 'searchResults';
   readonly id: number;
   readonly rows: readonly SearchResultRow[];
   readonly done: boolean;
-  readonly error?: string;
+  readonly error?: SearchError;
 }
 
 export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage | SearchResultsMessage;
@@ -329,6 +332,7 @@ export const WEBVIEW_STRING_KEYS = [
   'noResults',
   'oneResult',
   'results',
+  'repeatedSearchPrefix',
 ] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 

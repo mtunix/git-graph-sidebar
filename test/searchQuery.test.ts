@@ -23,6 +23,12 @@ describe('parseSearchQuery', () => {
     ['author:"" fix', [{ field: 'any', text: 'fix' }]],
     ['unknown:x', [{ field: 'any', text: 'unknown:x' }]],
     ['msg:a:b', [{ field: 'msg', text: 'a:b' }]],
+    ['path:src/ code:"x = 1" after:2024-01-01 before:"2 weeks ago"', [
+      { field: 'path', text: 'src/' },
+      { field: 'code', text: 'x = 1' },
+      { field: 'after', text: '2024-01-01' },
+      { field: 'before', text: '2 weeks ago' },
+    ]],
   ])('%j', (text, terms) => {
     expect(parseSearchQuery(text, plain)).toEqual({ terms, ...plain });
   });

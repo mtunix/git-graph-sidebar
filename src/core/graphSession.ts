@@ -11,6 +11,7 @@ import {
   type HostMessage,
   type RefFilter,
   type ReviewFileMessage,
+  type SearchError,
   type SearchMessage,
   type WebviewMessage,
 } from '../protocol';
@@ -23,7 +24,7 @@ import { readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRe
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { searchHistory } from './search';
-import { compileSearchQuery, parseSearchQuery, type SearchCommit } from './searchQuery';
+import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -390,21 +391,25 @@ export class GraphSession {
       this.post({ type: 'searchResults', id, rows: [], done: true });
       return;
     }
-    let matches: (commit: SearchCommit) => boolean;
+    let compiled: CompiledSearch;
     try {
-      matches = compileSearchQuery(query);
+      compiled = compileSearchQuery(query);
     } catch (error) {
+      if (error instanceof RepeatedPrefixError) {
+        this.postSearchError(id, { repeatedPrefix: error.prefix });
+        return;
+      }
       if (!(error instanceof SyntaxError)) {
         throw error;
       }
-      this.post({ type: 'searchResults', id, rows: [], done: true, error: error.message });
+      this.postSearchError(id, { message: error.message });
       return;
     }
     this.post({ type: 'searchResults', id, rows: [], done: false });
     const { gitPath, repositoryRoot, pageSize } = this.options;
     try {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
-      await searchHistory(matches, {
+      await searchHistory(compiled, {
         gitPath,
         repositoryRoot,
         revisions: logRevisions(selectRefs(refs, this.filter)),
@@ -418,10 +423,14 @@ export class GraphSession {
       if (signal.aborted) {
         return;
       }
-      this.post({ type: 'searchResults', id, rows: [], done: true, error: error instanceof Error ? error.message : String(error) });
+      this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) });
       throw error;
     }
     this.post({ type: 'searchResults', id, rows: [], done: true });
+  }
+
+  private postSearchError(id: number, error: SearchError): void {
+    this.post({ type: 'searchResults', id, rows: [], done: true, error });
   }
 }
 

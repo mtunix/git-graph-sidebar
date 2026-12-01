@@ -1,13 +1,13 @@
 import type { SearchResultRow } from '../protocol';
 import { GitFieldStream } from './git';
-import type { SearchCommit } from './searchQuery';
+import type { CompiledSearch, SearchCommit } from './searchQuery';
 
 export interface SearchRunOptions {
   readonly gitPath: string;
   readonly repositoryRoot: string;
   /** Revisions whose history is searched; none searches nothing. */
   readonly revisions: readonly string[];
-  /** Commits read per batch; each batch's matches arrive in one `onMatches`. */
+  /** Most commits read per batch; a batch takes what git printed so far. Each batch's matches arrive in one `onMatches`. */
   readonly batchSize: number;
   readonly signal: AbortSignal;
   /** Newest first. */
@@ -18,23 +18,26 @@ export interface SearchRunOptions {
 const FIELDS = ['%H', '%s', '%b', '%an <%ae>', '%cn <%ce>', '%an', '%at'];
 
 /**
- * Streams the revisions' full history through `matches`.
+ * Streams the revisions' history, as limited by `logArgs`, through `matches`.
  * Text matching runs here, not in `git log --grep/--author`, which can't AND "any field" terms.
  */
 export async function searchHistory(
-  matches: (commit: SearchCommit) => boolean,
+  { logArgs, matches }: CompiledSearch,
   { gitPath, repositoryRoot, revisions, batchSize, signal, onMatches }: SearchRunOptions,
 ): Promise<void> {
   if (revisions.length === 0) {
     return;
   }
   // Date order, not the graph's topo order, which reads the whole history before printing the first commit.
-  const args = ['-z', `--format=${FIELDS.join('%x00')}`, '--stdin', '--'];
+  const args = ['-z', `--format=${FIELDS.join('%x00')}`, '--stdin', ...logArgs];
   const log = new GitFieldStream(gitPath, repositoryRoot, 'log', args, signal, revisions.join('\n'));
   const batchFields = FIELDS.length * batchSize;
   for (;;) {
-    const fields = await log.read(batchFields);
+    const fields = await log.read(batchFields, FIELDS.length);
     signal.throwIfAborted();
+    if (fields.length === 0) {
+      return;
+    }
     const rows: SearchResultRow[] = [];
     for (let i = 0; i + FIELDS.length <= fields.length; i += FIELDS.length) {
       const { commit, row } = readRecord(fields.slice(i, i + FIELDS.length));
@@ -44,9 +47,6 @@ export async function searchHistory(
     }
     if (rows.length > 0) {
       onMatches(rows);
-    }
-    if (fields.length < batchFields) {
-      return;
     }
   }
 }
