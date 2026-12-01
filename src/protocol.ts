@@ -377,6 +377,26 @@ export type HostMessage =
   | ShowHoverMessage
   | RevealCommitMessage;
 
+const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
+  rows: true,
+  appendRows: true,
+  commitFiles: true,
+  commitDetails: true,
+  settings: true,
+  reviewFile: true,
+  commitLinks: true,
+  searchResults: true,
+  searchHistory: true,
+  emptyState: true,
+  showHover: true,
+  revealCommit: true,
+};
+
+/** Type only: the extension host is the webview's only sender. */
+export function isHostMessage(value: unknown): value is HostMessage {
+  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string' && Object.hasOwn(HOST_MESSAGE_TYPES, value.type);
+}
+
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
  * menu items whose `when` names its `webviewSection`. */
 export type RowMenuContext =
