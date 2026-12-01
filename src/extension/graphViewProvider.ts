@@ -22,6 +22,7 @@ import {
   type ShowHoverMessage,
   type WebviewMessage,
 } from '../protocol';
+import { logError } from './log';
 import { openDiff } from './openDiff';
 import { pickRefFilter } from './refFilterPicker';
 import type { Repositories } from './repositories';
@@ -262,7 +263,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   }
 
   private readonly logError = (error: unknown): undefined => {
-    this.log.error(error instanceof Error ? error : String(error));
+    logError(this.log, error);
   };
 }
 

@@ -14,6 +14,7 @@ import {
   type ReviewStep,
 } from '../core/reviewNavigator';
 import type { FileChange } from '../protocol';
+import { logError } from './log';
 import { openDiff } from './openDiff';
 import { gitApi, isOpenRepository } from './repositories';
 
@@ -131,7 +132,7 @@ export class ReviewController implements vscode.Disposable {
 
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.queue = this.queue.then(task).catch((error: unknown) => {
-      this.log.error(error instanceof Error ? error : String(error));
+      logError(this.log, error);
     });
     return this.queue;
   }

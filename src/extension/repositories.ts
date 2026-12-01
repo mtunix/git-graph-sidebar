@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { RepositorySelection } from '../core/repositorySelection';
 import type { NoRepositoryReason } from '../protocol';
+import { logError } from './log';
 import type { API, GitExtension, Repository } from './vendor/git';
 
 /** The repository the graph shows, or why it shows none. */
@@ -26,7 +27,7 @@ export class Repositories implements vscode.Disposable {
       this.resolveReady = resolve;
     });
     this.connect().catch((error: unknown) => {
-      log.error(error instanceof Error ? error : String(error));
+      logError(log, error);
       this.setShown('noRepository');
     });
   }
