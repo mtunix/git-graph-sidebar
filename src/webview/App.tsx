@@ -381,7 +381,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     ) : row.kind === 'commit' ? (
       <TreeItem
         item={item}
-        class={(expanded.has(row.commit.hash) ? 'row expanded' : 'row') + matchClass(row.commit.hash)}
+        class={(expanded.has(row.commit.hash) ? 'row commit expanded' : 'row commit') + matchClass(row.commit.hash)}
         expanded={expanded.has(row.commit.hash)}
         data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
         onClick={() => {
