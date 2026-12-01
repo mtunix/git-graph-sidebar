@@ -1,0 +1,54 @@
+{
+  "name": "git-graph-sidebar",
+  "displayName": "Git Graph Sidebar",
+  "description": "%description%",
+  "version": "0.0.1",
+  "publisher": "mtunix",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mtunix/git-graph-sidebar.git"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "views": {
+      "scm": [
+        {
+          "type": "webview",
+          "id": "gitGraphSidebar.graph",
+          "name": "%view.graph.name%"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "eslint",
+    "typecheck": "tsc -p . && tsc -p src/webview",
+    "test": "vitest run",
+    "test:smoke": "npm run build && node scripts/smoke.mjs",
+    "package": "vsce package",
+    "vscode:prepublish": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/vscode": "~1.95.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "preact": "^11.2.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -6,3 +6,32 @@ Use this index to find the right documentation quickly:
 
 - LLM onboarding: [CLAUDE.md](CLAUDE.md)
 - Agent skill configuration (issue tracker, triage labels, domain docs): [docs/agents/](docs/agents)
+
+## Development
+
+Node, npm, git.
+
+| Script               | Does                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `npm run build`      | esbuild bundles into `dist/`                                                             |
+| `npm run lint`       | ESLint, including the layer import rules                                                 |
+| `npm run typecheck`  | `tsc` for core, glue and tests, then for the webview                                     |
+| `npm test`           | Vitest unit and Seam 1 tests against real temp git repos                                 |
+| `npm run test:smoke` | builds, downloads VS Code into `.vscode-test/`, runs `test/smoke/` (needs a display; CI uses `xvfb-run`) |
+| `npm run package`    | `.vsix` via vsce                                                                         |
+
+Layers:
+
+- `src/core/`: graph session. No `vscode`; owns git and view state.
+- `src/extension/`: `vscode` glue. Forwards webview messages to the session unparsed.
+- `src/webview/`: Preact. Renders state, posts intents.
+- `src/protocol.ts`: the messages between them. The session validates every webview message, so tests drive it like
+  the webview does.
+
+Seam 1 tests drive a graph session through protocol messages against real temp repos; `test/fixture.ts` builds those
+repos with fixed authors and dates.
+
+## License
+
+GPL-3.0-or-later. `src/extension/vendor/git.d.ts` is VS Code's Git extension API (MIT, notice in
+`src/extension/vendor/LICENSE.txt`).
