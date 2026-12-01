@@ -9,15 +9,18 @@ import { registerRowCommands } from './rowMenus';
 export function activate(context: vscode.ExtensionContext): GraphViewProvider {
   const log = vscode.window.createOutputChannel(vscode.l10n.t('Git Graph Sidebar'), { log: true });
   const review = new ReviewController(log);
-  const provider = new GraphViewProvider(context.extensionUri, context.workspaceState, log, review);
+  const provider = new GraphViewProvider(context.extensionUri, context.workspaceState, context.globalState, log, review);
   context.subscriptions.push(
     log,
     ...GraphViewProvider.viewIds.map((id) => vscode.window.registerWebviewViewProvider(id, provider)),
+    provider.watchSettings(),
     vscode.workspace.registerTextDocumentContentProvider(REVISION_SCHEME, new RevisionContentProvider()),
     review,
     vscode.commands.registerCommand('gitGraphSidebar.selectRefFilter', () => provider.selectRefFilter()),
     vscode.commands.registerCommand('gitGraphSidebar.refresh', () => provider.refresh()),
     vscode.commands.registerCommand('gitGraphSidebar.fetch', () => provider.fetch()),
+    vscode.commands.registerCommand('gitGraphSidebar.viewAsTree', () => provider.setFileLayout('tree')),
+    vscode.commands.registerCommand('gitGraphSidebar.viewAsList', () => provider.setFileLayout('list')),
     vscode.commands.registerCommand('gitGraphSidebar.nextChange', () => review.next()),
     vscode.commands.registerCommand('gitGraphSidebar.previousChange', () => review.previous()),
     ...registerRowCommands(provider),

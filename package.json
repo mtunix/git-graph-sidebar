@@ -113,6 +113,18 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "gitGraphSidebar.viewAsTree",
+        "title": "%command.viewAsTree%",
+        "category": "%command.category%",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "gitGraphSidebar.viewAsList",
+        "title": "%command.viewAsList%",
+        "category": "%command.category%",
+        "icon": "$(list-flat)"
+      },
+      {
         "command": "gitGraphSidebar.nextChange",
         "title": "%command.nextChange%",
         "category": "%command.category%",
@@ -171,6 +183,16 @@
           "command": "gitGraphSidebar.refresh",
           "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
           "group": "navigation@3"
+        },
+        {
+          "command": "gitGraphSidebar.viewAsTree",
+          "when": "(view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph) && gitGraphSidebar.fileLayout != tree",
+          "group": "navigation@4"
+        },
+        {
+          "command": "gitGraphSidebar.viewAsList",
+          "when": "(view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph) && gitGraphSidebar.fileLayout == tree",
+          "group": "navigation@4"
         }
       ],
       "editor/title": [
@@ -196,6 +218,14 @@
         },
         {
           "command": "gitGraphSidebar.refresh",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.viewAsTree",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.viewAsList",
           "when": "false"
         },
         {

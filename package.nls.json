@@ -11,6 +11,8 @@
   "command.selectRefFilter": "Ref Filter",
   "command.fetch": "Fetch",
   "command.refresh": "Refresh",
+  "command.viewAsTree": "View as Tree",
+  "command.viewAsList": "View as List",
   "command.nextChange": "Next Change",
   "command.previousChange": "Previous Change",
   "command.copyCommitHash": "Copy Commit Hash",

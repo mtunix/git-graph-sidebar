@@ -170,6 +170,33 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Global state outlives the run, so the test sets each layout through its command.
+async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<void> {
+  try {
+    const hash = await repo.commit('nest me', { files: { 'a.txt': 'a\n', 'src/core/x.txt': 'x\n' } });
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await vscode.commands.executeCommand('gitGraphSidebar.viewAsList');
+    assert.ok(await waitFor(() => paneHasAction('Git Graph', 'View as Tree')), 'View as Tree action not shown in list layout');
+    const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'nest me')?.parentElement";
+    await viewReaches(`${row} !== undefined`, 'commit not listed');
+    await evaluateInView(`${row}.click()`);
+    await viewReaches("view.querySelectorAll('.row.file').length === 2 && view.querySelector('.row.folder') === null", 'files not listed flat');
+
+    await vscode.commands.executeCommand('gitGraphSidebar.viewAsTree');
+
+    assert.ok(await waitFor(() => paneHasAction('Git Graph', 'View as List')), 'View as List action not shown in tree layout');
+    await viewReaches("view.querySelector('.row.folder') !== null", 'folder not shown');
+    const nested = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'x.txt')";
+    await evaluateInView(`${nested}.click()`);
+    await visibleEditor((uri) => uri.scheme === REVISION_SCHEME && uri.path === '/src/core/x.txt' && uri.query.includes(hash));
+    await viewReaches("view.querySelector('.row.current .name')?.textContent === 'x.txt'", 'nested file not marked');
+  } finally {
+    await vscode.commands.executeCommand('gitGraphSidebar.viewAsList');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 // Items of the open context menu; the workbench renders it, possibly inside a shadow root.
 const MENU_ITEMS = `[document, ...[...document.querySelectorAll('*')].flatMap((e) => (e.shadowRoot ? [e.shadowRoot] : []))]
   .flatMap((root) => [...root.querySelectorAll('.monaco-menu .action-menu-item')])`;
@@ -354,6 +381,7 @@ export async function run(): Promise<void> {
     await openInGit(viewRepo);
     await clickingAFileOpensAPreviewDiff(viewRepo);
     await f7InTheSidebarStartsTheReview(viewRepo);
+    await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
   } finally {
     await viewRepo.dispose();

@@ -251,10 +251,23 @@ export interface CommitDetailsMessage {
   readonly details: CommitDetails;
 }
 
-/** Host → webview: the `gitGraphSidebar.*` settings the webview renders by; sent on `ready` and on every change. */
+/** How an expanded commit lists its files: flat paths, or nested under folders. */
+export type FileLayout = 'list' | 'tree';
+
+export function isFileLayout(value: unknown): value is FileLayout {
+  return value === 'list' || value === 'tree';
+}
+
+/** The user's last toggle; until one, `scm.defaultViewMode`. */
+export function fileLayoutOf(stored: unknown, defaultViewMode: unknown): FileLayout {
+  return isFileLayout(stored) ? stored : defaultViewMode === 'tree' ? 'tree' : 'list';
+}
+
+/** Host → webview: the settings the webview renders by; sent on `ready` and on every change. */
 export interface SettingsMessage {
   readonly type: 'settings';
   readonly showAuthorAndDate: boolean;
+  readonly fileLayout: FileLayout;
 }
 
 /** Host → webview: the file the review shows; absent when no review is open in this repository. */

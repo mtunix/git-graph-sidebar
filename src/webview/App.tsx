@@ -1,4 +1,4 @@
-import type { JSX } from 'preact';
+import type { CSSProperties, JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   PROTOCOL_VERSION,
@@ -6,9 +6,11 @@ import {
   type CommitDetails,
   type CommitRow,
   type FileChange,
+  type FileLayout,
   type HistoryRow,
   type HostMessage,
   type ReviewFileMessage,
+  type RowGraph,
   type RowMenuContext,
   type SearchInput,
   type SearchResultRow,
@@ -17,7 +19,7 @@ import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
-import { flattenRows, type ViewRow } from './rows';
+import { flattenRows, rowKey, type ViewRow } from './rows';
 import { SearchBox } from './SearchBox';
 import { appendSearchResults, type SearchResults } from './searchResults';
 import { VirtualList } from './VirtualList';
@@ -40,6 +42,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const filtering = search.text.trim() !== '';
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
+  const [fileLayout, setFileLayout] = useState<FileLayout>('list');
   const hover = useHover();
   const [reviewFile, setReviewFile] = useState<ReviewFileMessage['file']>();
 
@@ -74,6 +77,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'settings':
           setShowAuthorAndDate(message.showAuthorAndDate);
+          setFileLayout(message.fileLayout);
           break;
         case 'reviewFile':
           setReviewFile(message.file);
@@ -169,7 +173,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [saveState],
   );
   // VirtualList asks for the next page once per rows identity.
-  const rows = useMemo(() => flattenRows(commits, expanded, files), [commits, expanded, files]);
+  const rows = useMemo(() => flattenRows(commits, expanded, files, fileLayout), [commits, expanded, files, fileLayout]);
 
   return (
     <div class="app">
@@ -203,12 +207,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           key="graph"
           items={rows}
           rowHeight={SWIMLANE_HEIGHT}
-          itemKey={(row: ViewRow) =>
-            row.kind === 'commit' ? row.commit.hash : row.kind === 'changes' ? row.changes.direction : `${row.commit.hash}:${row.file.path}`
-          }
+          itemKey={rowKey}
           renderItem={(row: ViewRow) =>
             row.kind === 'changes' ? (
               <ChangesItem row={row.changes} />
+            ) : row.kind === 'folder' ? (
+              <li class="row folder" title={row.path}>
+                <FileLanes graph={row.commit.graph} />
+                <span class="name" style={indent(row.depth)}>
+                  {row.name}
+                </span>
+              </li>
             ) : row.kind === 'commit' ? (
               <li
                 class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
@@ -233,6 +242,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
               <FileRow
                 commit={row.commit}
                 file={row.file}
+                depth={row.depth}
                 current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
                 onOpen={(preview) => {
                   openDiff(row.commit.hash, row.file.path, preview);
@@ -296,12 +306,15 @@ function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
 function FileRow({
   commit: { graph, hash },
   file,
+  depth,
   current,
   onOpen,
   onKeyDown,
 }: {
   readonly commit: CommitRow;
   readonly file: FileChange;
+  /** Tree layout only. */
+  readonly depth: number | undefined;
   /** Shown in the review's diff. */
   readonly current: boolean;
   readonly onOpen: (preview: boolean) => void;
@@ -323,14 +336,28 @@ function FileRow({
       }}
       onKeyDown={onKeyDown}
     >
-      {/* The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. */}
-      <LanePlaceholder
-        lanes={graph.outputLanes}
-        {...(graph.curves.some((curve) => curve.kind === 'outOfNode') ? { highlight: graph.node } : {})}
-      />
-      <span class="name">{file.path.slice(slash + 1)}</span>
-      <span class="description">{file.path.slice(0, Math.max(slash, 0))}</span>
+      <FileLanes graph={graph} />
+      <span class="name" style={indent(depth ?? 0)}>
+        {file.path.slice(slash + 1)}
+      </span>
+      {/* Empty in tree layout, where folder rows show the directory; it still pushes the status right. */}
+      <span class="description">{depth === undefined ? file.path.slice(0, Math.max(slash, 0)) : ''}</span>
       <span class={`status status-${file.status}`}>{file.status}</span>
     </li>
   );
+}
+
+/** The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. */
+function FileLanes({ graph }: { readonly graph: RowGraph }): JSX.Element {
+  return (
+    <LanePlaceholder
+      lanes={graph.outputLanes}
+      {...(graph.curves.some((curve) => curve.kind === 'outOfNode') ? { highlight: graph.node } : {})}
+    />
+  );
+}
+
+/** The SCM tree's default `workbench.tree.indent`. */
+function indent(depth: number): CSSProperties {
+  return { paddingLeft: `${String(depth * 8)}px` };
 }
