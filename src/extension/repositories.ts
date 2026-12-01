@@ -73,17 +73,30 @@ export class Repositories implements vscode.Disposable {
   private async connect(): Promise<void> {
     const git = await gitExtension();
     if (!git.enabled) {
-      // Built-in Git stays disabled for good when it finds no git binary.
-      this.setShown(vscode.workspace.getConfiguration('git').get<unknown>('enabled') === false ? 'noRepository' : 'gitNotFound');
+      // Built-in Git stays disabled for good when it finds no git binary, also when `git.enabled` turns it on again.
+      const showDisabled = (): void => {
+        this.setShown(vscode.workspace.getConfiguration('git').get<unknown>('enabled') === false ? 'noRepository' : 'gitNotFound');
+      };
+      showDisabled();
+      let waiting: vscode.Disposable | undefined;
       await new Promise<void>((resolve) => {
-        this.disposables.push(
+        waiting = vscode.Disposable.from(
           git.onDidChangeEnablement((enabled) => {
             if (enabled) {
               resolve();
             }
           }),
+          vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration('git.enabled')) {
+              showDisabled();
+            }
+          }),
         );
+        this.disposables.push(waiting);
       });
+      waiting?.dispose();
+      // Git was found; its repositories are known once the scan ends.
+      this.setShown('noRepository');
     }
     const api = git.getAPI(1);
     await whenInitialized(api);
