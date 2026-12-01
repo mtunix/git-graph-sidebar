@@ -22,5 +22,7 @@ export function webviewStrings(): WebviewStrings {
     noCommits: vscode.l10n.t('No commits yet.'),
     gitFailed: vscode.l10n.t('Git failed to read the history:'),
     repeatedSearchPrefix: vscode.l10n.t('Use {0} only once per search'),
+    filterResults: vscode.l10n.t('Filter'),
+    showInGraph: vscode.l10n.t('Show in Graph'),
   };
 }

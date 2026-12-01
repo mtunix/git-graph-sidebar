@@ -24,7 +24,7 @@ import { flattenRows, rowKey, type ViewRow } from './rows';
 import { SearchBox } from './SearchBox';
 import { appendSearchResults, type SearchResults } from './searchResults';
 import { VirtualList } from './VirtualList';
-import type { VsCodeApi, WebviewState } from './vscodeApi';
+import type { SearchMode, VsCodeApi, WebviewState } from './vscodeApi';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -42,7 +42,13 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [search, setSearch] = useState<SearchInput>(state.current.search);
   const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined });
   const lastSearchId = useRef(0);
-  const filtering = search.text.trim() !== '';
+  /** Sends the search the debounce holds back; absent once sent. */
+  const flushSearch = useRef<() => void>(undefined);
+  const searching = search.text.trim() !== '';
+  const [searchMode, setSearchMode] = useState<SearchMode>(state.current.searchMode ?? 'filter');
+  const filtering = searching && searchMode === 'filter';
+  // The commit the host last revealed, the current match; each reveal is a new object, which scrolls the graph to it.
+  const [revealed, setRevealed] = useState<{ readonly key: string }>();
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
@@ -96,6 +102,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'searchResults':
           setResults((current) => appendSearchResults(current, message));
           break;
+        case 'revealCommit':
+          setRevealed({ key: message.hash });
+          break;
       }
     };
     window.addEventListener('message', onMessage);
@@ -109,22 +118,28 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const restoredSearch = useRef(true);
   useEffect(() => {
     const id = ++lastSearchId.current;
-    setResults({ id, rows: [], done: !filtering, error: undefined });
+    setResults({ id, rows: [], done: !searching, error: undefined });
     const send = (): void => {
+      flushSearch.current = undefined;
       vscode.postMessage({ type: 'search', id, ...search });
     };
     if (restoredSearch.current) {
       restoredSearch.current = false;
-      if (filtering) {
+      if (searching) {
         send();
       }
       return undefined;
     }
     const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
+    flushSearch.current = () => {
+      clearTimeout(timer);
+      send();
+    };
     return () => {
       clearTimeout(timer);
+      flushSearch.current = undefined;
     };
-  }, [vscode, search, filtering]);
+  }, [vscode, search, searching]);
 
   // Only loaded commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
@@ -174,6 +189,32 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     vscode.postMessage({ type: 'startReview', hash });
   };
 
+  const changeSearchMode = (mode: SearchMode): void => {
+    hover.hide();
+    setSearchMode(mode);
+    saveState({ searchMode: mode });
+  };
+
+  const showInGraph = (hash: string): void => {
+    changeSearchMode('highlight');
+    vscode.postMessage({ type: 'showInGraph', hash });
+  };
+
+  // Enter / Shift+Enter in the search box: the match after or before the current one.
+  const jumpToMatchOnEnter = (event: KeyboardEvent): void => {
+    if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !searching || filtering) {
+      return;
+    }
+    event.preventDefault();
+    flushSearch.current?.();
+    vscode.postMessage({
+      type: 'jumpToMatch',
+      id: lastSearchId.current,
+      direction: event.shiftKey ? 'previous' : 'next',
+      ...(revealed === undefined ? {} : { from: revealed.key }),
+    });
+  };
+
   const loadNextPage = useCallback(() => {
     vscode.postMessage({ type: 'loadNextPage' });
   }, [vscode]);
@@ -185,6 +226,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   );
   // VirtualList asks for the next page once per rows identity.
   const rows = useMemo(() => flattenRows(commits ?? [], expanded, files, fileLayout), [commits, expanded, files, fileLayout]);
+  const matches = useMemo(
+    () => new Set(searching && !filtering ? results.rows.map((row) => row.hash) : []),
+    [searching, filtering, results.rows],
+  );
+  const matchClass = (hash: string): string => (matches.has(hash) ? (hash === revealed?.key ? ' match current-match' : ' match') : '');
 
   if (emptyState !== undefined) {
     return (
@@ -199,7 +245,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     <div class="app">
       <SearchBox
         input={search}
-        results={filtering ? results : undefined}
+        results={searching ? results : undefined}
+        mode={searchMode}
+        onModeChange={changeSearchMode}
+        onKeyDown={jumpToMatchOnEnter}
         onInput={(input) => {
           hover.hide();
           setSearch(input);
@@ -216,6 +265,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
             <li class="row">
               <span class="subject">{row.subject}</span>
               {showAuthorAndDate && <AuthorAndDate commit={row} />}
+              <button
+                type="button"
+                class="row-action"
+                title={strings.showInGraph}
+                aria-label={strings.showInGraph}
+                onClick={() => {
+                  showInGraph(row.hash);
+                }}
+              >
+                <span class="codicon codicon-target" />
+              </button>
             </li>
           )}
           onNearEnd={undefined}
@@ -240,7 +300,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
               </li>
             ) : row.kind === 'commit' ? (
               <li
-                class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
+                class={(expanded.has(row.commit.hash) ? 'row expanded' : 'row') + matchClass(row.commit.hash)}
                 tabIndex={-1}
                 data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
                 onClick={() => {
@@ -274,6 +334,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           onNearEnd={historyEnded ? undefined : loadNextPage}
           // Read at mount: the graph remounts where it was before the search.
           restoreScrollTop={state.current.scrollTop}
+          reveal={revealed}
           onScroll={(scrollTop) => {
             hover.hide();
             saveScrollTop(scrollTop);

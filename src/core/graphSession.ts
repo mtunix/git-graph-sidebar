@@ -9,6 +9,7 @@ import {
   type FileChange,
   type HistoryRow,
   type HostMessage,
+  type JumpToMatchMessage,
   type RefFilter,
   type ReviewFileMessage,
   type SearchError,
@@ -52,9 +53,20 @@ interface History {
   /** Commits in the first page; later pages hold the page size. */
   readonly firstPage: number;
   posted: boolean;
-  /** Commits posted so far. */
-  loaded: number;
+  /** Posted commits' places in graph order. */
+  readonly positions: Map<string, number>;
+  /** No page follows: one came back without commits, or git failed. */
+  ended: boolean;
   loading: Promise<void> | undefined;
+}
+
+/** The search Highlight mode jumps between the matches of. */
+interface SearchRun {
+  readonly id: number;
+  /** Grows as matches stream in. */
+  readonly matches: Set<string>;
+  /** Settles when the search ends, however it ends; absent once it has. */
+  running: Promise<unknown> | undefined;
 }
 
 /** A history pass's refs, read when it starts; features scoped to the graph's refs read them here. */
@@ -80,6 +92,7 @@ export class GraphSession {
   private history: History | undefined;
   private filter: RefFilter;
   private searchAbort = new AbortController();
+  private searchRun: SearchRun | undefined;
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
@@ -214,8 +227,22 @@ export class GraphSession {
         }
         return;
       }
-      case 'search':
-        await this.search(request);
+      case 'search': {
+        const run: SearchRun = { id: request.id, matches: new Set(), running: undefined };
+        this.searchRun = run;
+        const searching = this.search(request, run.matches);
+        const settle = (): void => {
+          run.running = undefined;
+        };
+        run.running = searching.then(settle, settle);
+        await searching;
+        return;
+      }
+      case 'jumpToMatch':
+        await this.jumpToMatch(request);
+        return;
+      case 'showInGraph':
+        await this.showInGraph(request.hash);
         return;
     }
   }
@@ -284,7 +311,7 @@ export class GraphSession {
   /** Starts over with as many commits as were loaded, so the view keeps its scroll position. */
   private async reload(): Promise<void> {
     // A history that has not posted yet is itself a reload of `firstPage` commits.
-    const depth = this.history === undefined ? 0 : Math.max(this.history.loaded, this.history.firstPage);
+    const depth = this.history === undefined ? 0 : Math.max(this.history.positions.size, this.history.firstPage);
     this.resetHistory();
     this.history = this.openHistory(Math.max(depth, this.options.pageSize));
     await this.loadNextPage();
@@ -312,7 +339,7 @@ export class GraphSession {
   private openHistory(firstPage = this.options.pageSize): History {
     const abort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
-    return { abort, signal, graph: this.openGraph(this.filter, signal), firstPage, posted: false, loaded: 0, loading: undefined };
+    return { abort, signal, graph: this.openGraph(this.filter, signal), firstPage, posted: false, positions: new Map(), ended: false, loading: undefined };
   }
 
   private async openGraph(filter: RefFilter, signal: AbortSignal): Promise<HistoryGraph> {
@@ -371,6 +398,7 @@ export class GraphSession {
       fields = (await graph.log?.read(LOG_FIELDS.length * commits)) ?? [];
     } catch (error) {
       if (!signal.aborted) {
+        history.ended = true;
         this.postGitFailure(error);
       }
       return;
@@ -378,7 +406,8 @@ export class GraphSession {
     if (signal.aborted) {
       return;
     }
-    const rows = graph.layout.append(parseCommits(fields)).map((viewModel): HistoryRow => {
+    const commits = parseCommits(fields);
+    const rows = graph.layout.append(commits).map((viewModel): HistoryRow => {
       const rowGraph = toRowGraph(viewModel);
       switch (viewModel.kind) {
         case 'incoming-changes':
@@ -408,11 +437,60 @@ export class GraphSession {
       this.post(rows.length === 0 ? { type: 'emptyState', reason: 'noCommits' } : { type: 'rows', rows });
       history.posted = true;
     }
-    history.loaded += rows.filter((row) => 'hash' in row).length;
+    history.ended = commits.length === 0;
+    for (const { id } of commits) {
+      history.positions.set(id, history.positions.size);
+    }
+  }
+
+  /** Loads pages until the commit is loaded; resolves silently when the graph does not draw it. */
+  private async showInGraph(hash: string): Promise<void> {
+    const history = this.history;
+    while (history !== undefined && !history.signal.aborted) {
+      if (history.positions.has(hash)) {
+        this.post({ type: 'revealCommit', hash });
+        return;
+      }
+      if (history.ended) {
+        return;
+      }
+      await this.loadNextPage();
+    }
+  }
+
+  /** Loads pages until the match is loaded, waiting for the search before wrapping around; resolves silently once the
+   * search or the history is replaced. */
+  private async jumpToMatch({ id, direction, from }: JumpToMatchMessage): Promise<void> {
+    const history = this.history;
+    for (;;) {
+      const run = this.searchRun;
+      if (history === undefined || history.signal.aborted || run?.id !== id) {
+        return;
+      }
+      const { positions } = history;
+      const hit = nearestMatch(positions, run.matches, (from === undefined ? undefined : positions.get(from)) ?? -1, direction);
+      if (hit !== undefined) {
+        this.post({ type: 'revealCommit', hash: hit });
+        return;
+      }
+      if (history.ended || [...run.matches].every((hash) => positions.has(hash))) {
+        // A match the search finds later may lie before the wrap.
+        if (run.running !== undefined) {
+          await run.running;
+          continue;
+        }
+        const wrapped = nearestMatch(positions, run.matches, direction === 'next' ? -1 : Infinity, direction);
+        if (wrapped !== undefined) {
+          this.post({ type: 'revealCommit', hash: wrapped });
+        }
+        return;
+      }
+      await this.loadNextPage();
+    }
   }
 
   /** Streams matches over the drawn refs' full history; resolves silently once superseded. */
-  private async search({ id, text, matchCase, regex }: SearchMessage): Promise<void> {
+  private async search({ id, text, matchCase, regex }: SearchMessage, matches: Set<string>): Promise<void> {
     this.searchAbort.abort();
     this.searchAbort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, this.searchAbort.signal]);
@@ -446,6 +524,9 @@ export class GraphSession {
         batchSize: pageSize,
         signal,
         onMatches: (rows) => {
+          for (const row of rows) {
+            matches.add(row.hash);
+          }
           this.post({ type: 'searchResults', id, rows, done: false });
         },
       });
@@ -462,6 +543,25 @@ export class GraphSession {
   private postSearchError(id: number, error: SearchError): void {
     this.post({ type: 'searchResults', id, rows: [], done: true, error });
   }
+}
+
+/** The loaded match nearest after or before position `from`. */
+function nearestMatch(
+  positions: ReadonlyMap<string, number>,
+  matches: ReadonlySet<string>,
+  from: number,
+  direction: JumpToMatchMessage['direction'],
+): string | undefined {
+  let nearest: string | undefined;
+  let nearestAt = direction === 'next' ? Infinity : -1;
+  for (const hash of matches) {
+    const at = positions.get(hash);
+    if (at !== undefined && (direction === 'next' ? at > from && at < nearestAt : at < from && at > nearestAt)) {
+      nearest = hash;
+      nearestAt = at;
+    }
+  }
+  return nearest;
 }
 
 /** What `git log --stdin` reads to walk the history of `drawn`; an unborn branch has none. */
