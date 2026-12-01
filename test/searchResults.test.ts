@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import type { SearchResultsMessage } from '../src/protocol';
+import { appendSearchResults, describeSearchResults, type SearchResults } from '../src/webview/searchResults';
+
+const a = { hash: 'a'.repeat(40), subject: 'a', author: 'Ada', authorDate: 0 };
+const b = { hash: 'b'.repeat(40), subject: 'b', author: 'Bob', authorDate: 0 };
+const running: SearchResults = { id: 2, rows: [a], done: false, error: undefined };
+
+function message(patch: Partial<SearchResultsMessage>): SearchResultsMessage {
+  return { type: 'searchResults', id: 2, rows: [], done: false, ...patch };
+}
+
+describe('appendSearchResults', () => {
+  it.each<[string, SearchResultsMessage, SearchResults]>([
+    ['appends matches of the same search', message({ rows: [b] }), { id: 2, rows: [a, b], done: false, error: undefined }],
+    ['takes done and error from the last message', message({ done: true, error: 'boom' }), { id: 2, rows: [a], done: true, error: 'boom' }],
+    ['drops a message of an earlier search', message({ id: 1, rows: [b], done: true }), running],
+  ])('%s', (_, incoming, expected) => {
+    expect(appendSearchResults(running, incoming)).toEqual(expected);
+  });
+});
+
+describe('describeSearchResults', () => {
+  const text = { searching: 'Searching…', noResults: 'No results', oneResult: '1 result', results: '{0} results' };
+  const results = (count: number, done: boolean, error?: string): SearchResults => ({ id: 1, rows: Array<typeof a>(count).fill(a), done, error });
+
+  it.each<[string, SearchResults, string]>([
+    ['searching before the first match', results(0, false), 'Searching…'],
+    ['no results once done', results(0, true), 'No results'],
+    ['one result', results(1, false), '1 result'],
+    ['a localised count of several', results(1200, true), '#1200 results'],
+    ['the error over any count', results(2, true, 'boom'), 'boom'],
+  ])('%s', (_, current, expected) => {
+    expect(describeSearchResults(current, text, (count) => `#${String(count)}`)).toBe(expected);
+  });
+});

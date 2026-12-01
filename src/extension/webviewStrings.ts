@@ -10,5 +10,12 @@ export function webviewStrings(): WebviewStrings {
     filesChanged: vscode.l10n.t('{0} files changed'),
     incomingChanges: vscode.l10n.t('Incoming Changes'),
     outgoingChanges: vscode.l10n.t('Outgoing Changes'),
+    searchCommits: vscode.l10n.t('Search commits'),
+    matchCase: vscode.l10n.t('Match Case'),
+    useRegularExpression: vscode.l10n.t('Use Regular Expression'),
+    searching: vscode.l10n.t('Searching…'),
+    noResults: vscode.l10n.t('No results'),
+    oneResult: vscode.l10n.t('1 result'),
+    results: vscode.l10n.t('{0} results'),
   };
 }

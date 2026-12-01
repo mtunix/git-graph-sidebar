@@ -1,0 +1,33 @@
+import type { SearchResultRow, SearchResultsMessage, WebviewStrings } from '../protocol';
+import { fillPlaceholders } from './format';
+
+/** What the webview shows of the last search it sent. */
+export interface SearchResults {
+  readonly id: number;
+  readonly rows: readonly SearchResultRow[];
+  readonly done: boolean;
+  readonly error: string | undefined;
+}
+
+/** Messages of an earlier search, still in flight when the next one started, are dropped. */
+export function appendSearchResults(results: SearchResults, message: SearchResultsMessage): SearchResults {
+  if (message.id !== results.id) {
+    return results;
+  }
+  return { id: results.id, rows: results.rows.concat(message.rows), done: message.done, error: message.error };
+}
+
+/** The line under the search box; `formatCount` localises the match count. */
+export function describeSearchResults(
+  { rows, done, error }: SearchResults,
+  text: Pick<WebviewStrings, 'searching' | 'noResults' | 'oneResult' | 'results'>,
+  formatCount: (count: number) => string,
+): string {
+  if (error !== undefined) {
+    return error;
+  }
+  if (rows.length === 0) {
+    return done ? text.noResults : text.searching;
+  }
+  return rows.length === 1 ? text.oneResult : fillPlaceholders(text.results, [formatCount(rows.length)]);
+}

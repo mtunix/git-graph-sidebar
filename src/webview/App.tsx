@@ -1,22 +1,42 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PROTOCOL_VERSION, type ChangesRow, type CommitDetails, type CommitRow, type FileChange, type HistoryRow, type HostMessage, type ReviewFileMessage } from '../protocol';
+import {
+  PROTOCOL_VERSION,
+  type ChangesRow,
+  type CommitDetails,
+  type CommitRow,
+  type FileChange,
+  type HistoryRow,
+  type HostMessage,
+  type ReviewFileMessage,
+  type SearchInput,
+  type SearchResultRow,
+} from '../protocol';
 import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
 import { flattenRows, type ViewRow } from './rows';
+import { SearchBox } from './SearchBox';
+import { appendSearchResults, type SearchResults } from './searchResults';
 import { VirtualList } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
+
+const SEARCH_DEBOUNCE_MS = 300;
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [commits, setCommits] = useState<readonly HistoryRow[]>([]);
   const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
-  const state = useRef<WebviewState>(vscode.getState() ?? { scrollTop: 0, expanded: [] });
+  const state = useRef<WebviewState>(
+    vscode.getState() ?? { scrollTop: 0, expanded: [], search: { text: '', matchCase: false, regex: false } },
+  );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(state.current.expanded));
-  const [restoreScrollTop] = useState(() => vscode.getState()?.scrollTop);
   const requested = useRef(new Set<string>());
+  const [search, setSearch] = useState<SearchInput>(state.current.search);
+  const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined });
+  const lastSearchId = useRef(0);
+  const filtering = search.text.trim() !== '';
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const hover = useHover();
@@ -57,6 +77,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'reviewFile':
           setReviewFile(message.file);
           break;
+        case 'searchResults':
+          setResults((current) => appendSearchResults(current, message));
+          break;
       }
     };
     window.addEventListener('message', onMessage);
@@ -65,6 +88,27 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       window.removeEventListener('message', onMessage);
     };
   }, [vscode]);
+
+  // A restored search runs at once; typing waits for a pause. Text without terms still goes out: it cancels the search.
+  const restoredSearch = useRef(true);
+  useEffect(() => {
+    const id = ++lastSearchId.current;
+    setResults({ id, rows: [], done: !filtering, error: undefined });
+    const send = (): void => {
+      vscode.postMessage({ type: 'search', id, ...search });
+    };
+    if (restoredSearch.current) {
+      restoredSearch.current = false;
+      if (filtering) {
+        send();
+      }
+      return undefined;
+    }
+    const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [vscode, search, filtering]);
 
   // Only loaded commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
@@ -127,58 +171,82 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const rows = useMemo(() => flattenRows(commits, expanded, files), [commits, expanded, files]);
 
   return (
-    <>
-      <VirtualList
-        items={rows}
-        rowHeight={SWIMLANE_HEIGHT}
-        itemKey={(row: ViewRow) =>
-          row.kind === 'commit' ? row.commit.hash : row.kind === 'changes' ? row.changes.direction : `${row.commit.hash}:${row.file.path}`
-        }
-        renderItem={(row: ViewRow) =>
-          row.kind === 'changes' ? (
-            <ChangesItem row={row.changes} />
-          ) : row.kind === 'commit' ? (
-            <li
-              class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
-              tabIndex={-1}
-              onClick={() => {
-                toggle(row.commit.hash);
-              }}
-              onKeyDown={startReviewOnF7(row.commit.hash)}
-              onMouseEnter={(event) => {
-                hover.enterRow(row.commit, event.currentTarget);
-              }}
-              onMouseLeave={hover.leave}
-            >
-              <Graph graph={row.commit.graph} />
-              <span class="subject">{row.commit.subject}</span>
-              <RowRefBadges refs={row.commit.refs} />
-              {showAuthorAndDate && (
-                <>
-                  <span class="row-detail author">{row.commit.author}</span>
-                  <span class="row-detail">{formatRelativeDate(row.commit.authorDate)}</span>
-                </>
-              )}
-            </li>
-          ) : (
-            <FileRow
-              commit={row.commit}
-              file={row.file}
-              current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
-              onOpen={(preview) => {
-                openDiff(row.commit.hash, row.file.path, preview);
-              }}
-              onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
-            />
-          )
-        }
-        onNearEnd={historyEnded ? undefined : loadNextPage}
-        restoreScrollTop={restoreScrollTop}
-        onScroll={(scrollTop) => {
+    <div class="app">
+      <SearchBox
+        input={search}
+        results={filtering ? results : undefined}
+        onInput={(input) => {
           hover.hide();
-          saveScrollTop(scrollTop);
+          setSearch(input);
+          saveState({ search: input });
         }}
       />
+      {filtering ? (
+        <VirtualList
+          key="results"
+          items={results.rows}
+          rowHeight={SWIMLANE_HEIGHT}
+          itemKey={(row: SearchResultRow) => row.hash}
+          renderItem={(row: SearchResultRow) => (
+            <li class="row">
+              <span class="subject">{row.subject}</span>
+              {showAuthorAndDate && <AuthorAndDate commit={row} />}
+            </li>
+          )}
+          onNearEnd={undefined}
+          restoreScrollTop={undefined}
+          onScroll={() => undefined}
+        />
+      ) : (
+        <VirtualList
+          key="graph"
+          items={rows}
+          rowHeight={SWIMLANE_HEIGHT}
+          itemKey={(row: ViewRow) =>
+            row.kind === 'commit' ? row.commit.hash : row.kind === 'changes' ? row.changes.direction : `${row.commit.hash}:${row.file.path}`
+          }
+          renderItem={(row: ViewRow) =>
+            row.kind === 'changes' ? (
+              <ChangesItem row={row.changes} />
+            ) : row.kind === 'commit' ? (
+              <li
+                class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
+                tabIndex={-1}
+                onClick={() => {
+                  toggle(row.commit.hash);
+                }}
+                onKeyDown={startReviewOnF7(row.commit.hash)}
+                onMouseEnter={(event) => {
+                  hover.enterRow(row.commit, event.currentTarget);
+                }}
+                onMouseLeave={hover.leave}
+              >
+                <Graph graph={row.commit.graph} />
+                <span class="subject">{row.commit.subject}</span>
+                <RowRefBadges refs={row.commit.refs} />
+                {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
+              </li>
+            ) : (
+              <FileRow
+                commit={row.commit}
+                file={row.file}
+                current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
+                onOpen={(preview) => {
+                  openDiff(row.commit.hash, row.file.path, preview);
+                }}
+                onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
+              />
+            )
+          }
+          onNearEnd={historyEnded ? undefined : loadNextPage}
+          // Read at mount: the graph remounts where it was before the search.
+          restoreScrollTop={state.current.scrollTop}
+          onScroll={(scrollTop) => {
+            hover.hide();
+            saveScrollTop(scrollTop);
+          }}
+        />
+      )}
       {hover.target !== undefined && hoveredDetails !== undefined && (
         <CommitHover
           key={hover.target.commit.hash}
@@ -192,6 +260,15 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function AuthorAndDate({ commit }: { readonly commit: Pick<CommitRow, 'author' | 'authorDate'> }): JSX.Element {
+  return (
+    <>
+      <span class="row-detail author">{commit.author}</span>
+      <span class="row-detail">{formatRelativeDate(commit.authorDate)}</span>
     </>
   );
 }
