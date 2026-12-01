@@ -403,6 +403,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           toggle(row.commit.hash);
         }}
         onContextMenu={hover.hide}
+        onMouseDown={hover.hide}
         onMouseEnter={(event) => {
           hover.enterRow(row.commit, event.currentTarget);
         }}
