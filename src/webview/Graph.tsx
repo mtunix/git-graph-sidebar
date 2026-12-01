@@ -9,7 +9,8 @@
 import type { JSX } from 'preact';
 import { GraphColor, type GraphCurve, type RowGraph } from '../protocol';
 
-const SWIMLANE_HEIGHT = 22;
+/** Also the native tree's row height: the graph fills its row. */
+export const SWIMLANE_HEIGHT = 22;
 const SWIMLANE_WIDTH = 11;
 const SWIMLANE_CURVE_RADIUS = 5;
 const CIRCLE_RADIUS = 4;

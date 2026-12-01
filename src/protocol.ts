@@ -63,6 +63,11 @@ export interface ReadyMessage {
   readonly protocolVersion: number;
 }
 
+/** Webview → host: load the page of history below the loaded rows. */
+export interface LoadNextPageMessage {
+  readonly type: 'loadNextPage';
+}
+
 /** Webview → host: needs the changed files of a commit. */
 export interface ExpandCommitMessage {
   readonly type: 'expandCommit';
@@ -77,11 +82,17 @@ export interface OpenDiffMessage {
   readonly preview: boolean;
 }
 
-export type WebviewMessage = ReadyMessage | ExpandCommitMessage | OpenDiffMessage;
+export type WebviewMessage = ReadyMessage | LoadNextPageMessage | ExpandCommitMessage | OpenDiffMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
   readonly type: 'rows';
+  readonly rows: readonly CommitRow[];
+}
+
+/** Host → webview: the next page of history, below the loaded rows; empty once history ends. */
+export interface AppendRowsMessage {
+  readonly type: 'appendRows';
   readonly rows: readonly CommitRow[];
 }
 
@@ -92,7 +103,7 @@ export interface CommitFilesMessage {
   readonly files: readonly FileChange[];
 }
 
-export type HostMessage = RowsMessage | CommitFilesMessage;
+export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage;
 
 /** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
 export function isObjectName(value: unknown): value is string {
@@ -103,6 +114,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
   if (typeof value === 'object' && value !== null && 'type' in value) {
     if (value.type === 'ready' && 'protocolVersion' in value && value.protocolVersion === PROTOCOL_VERSION) {
       return { type: 'ready', protocolVersion: PROTOCOL_VERSION };
+    }
+    if (value.type === 'loadNextPage') {
+      return { type: 'loadNextPage' };
     }
     if (value.type === 'expandCommit' && 'hash' in value && isObjectName(value.hash)) {
       return { type: 'expandCommit', hash: value.hash };

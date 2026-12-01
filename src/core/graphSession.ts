@@ -1,6 +1,6 @@
-import { parseWebviewMessage, type HostMessage, type WebviewMessage } from '../protocol';
+import { parseWebviewMessage, type CommitRow, type HostMessage, type WebviewMessage } from '../protocol';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
-import { runGit } from './git';
+import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import type { DiffRequest, RevisionFile } from './revision';
 
@@ -12,9 +12,24 @@ export interface GraphSessionOptions {
   readonly pageSize: number;
 }
 
+/** One pass over the history, page by page; the layout continues across pages. */
+interface History {
+  readonly abort: AbortController;
+  /** Aborted by a reset or by dispose. */
+  readonly signal: AbortSignal;
+  readonly log: GitFieldStream;
+  readonly layout: LaneLayout;
+  posted: boolean;
+  loading: Promise<void> | undefined;
+}
+
+/** Hash, parents, subject; `parseCommits` reads them by position. */
+const LOG_FIELDS = ['%H', '%P', '%s'];
+
 /** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`. */
 export class GraphSession {
-  private readonly abort = new AbortController();
+  private readonly lifetime = new AbortController();
+  private history: History | undefined;
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
 
@@ -30,7 +45,7 @@ export class GraphSession {
     try {
       await this.dispatch(request);
     } catch (error) {
-      if (this.abort.signal.aborted) {
+      if (this.lifetime.signal.aborted) {
         return;
       }
       throw error;
@@ -39,13 +54,17 @@ export class GraphSession {
 
   /** Kills running git processes; later results are dropped. */
   dispose(): void {
-    this.abort.abort();
+    this.lifetime.abort();
   }
 
   private async dispatch(request: WebviewMessage): Promise<void> {
     switch (request.type) {
       case 'ready':
-        await this.loadFirstPage();
+        this.resetHistory();
+        await this.loadNextPage();
+        return;
+      case 'loadNextPage':
+        await this.loadNextPage();
         return;
       case 'expandCommit': {
         const { files } = await this.filesOf(request.hash);
@@ -75,41 +94,70 @@ export class GraphSession {
     let files = this.commitFiles.get(hash);
     if (files === undefined) {
       const { gitPath, repositoryRoot } = this.options;
-      files = readCommitFiles(gitPath, repositoryRoot, hash, this.abort.signal);
+      files = readCommitFiles(gitPath, repositoryRoot, hash, this.lifetime.signal);
       files.catch(() => this.commitFiles.delete(hash));
       this.commitFiles.set(hash, files);
     }
     return files;
   }
 
-  private async loadFirstPage(): Promise<void> {
-    const { gitPath, repositoryRoot, pageSize } = this.options;
-    const output = await runGit(
-      gitPath,
-      repositoryRoot,
-      'log',
-      ['-z', '--topo-order', '--format=%H%x00%P%x00%s', `--max-count=${String(pageSize)}`, 'HEAD', '--'],
-      this.abort.signal,
-    );
-    const viewModels = new LaneLayout().append(parseCommits(output));
-    this.post({
-      type: 'rows',
-      rows: viewModels.map((viewModel) => ({
-        hash: viewModel.historyItem.id,
-        subject: viewModel.historyItem.subject,
-        graph: toRowGraph(viewModel),
-      })),
+  /** Cancels loading; the next page starts over from the newest commit. */
+  private resetHistory(): void {
+    this.history?.abort.abort();
+    this.history = undefined;
+  }
+
+  /** Concurrent requests share the page being loaded. */
+  private loadNextPage(): Promise<void> {
+    const history = (this.history ??= this.openHistory());
+    history.loading ??= this.readPage(history).finally(() => {
+      history.loading = undefined;
     });
+    return history.loading;
+  }
+
+  private openHistory(): History {
+    const { gitPath, repositoryRoot } = this.options;
+    const abort = new AbortController();
+    const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
+    return {
+      abort,
+      signal,
+      log: new GitFieldStream(gitPath, repositoryRoot, 'log', ['-z', '--topo-order', `--format=${LOG_FIELDS.join('%x00')}`, 'HEAD', '--'], signal),
+      layout: new LaneLayout(),
+      posted: false,
+      loading: undefined,
+    };
+  }
+
+  /** Posts the first page as `rows`, later ones as `appendRows`. */
+  private async readPage(history: History): Promise<void> {
+    const { signal } = history;
+    let fields: string[];
+    try {
+      fields = await history.log.read(LOG_FIELDS.length * this.options.pageSize);
+    } catch (error) {
+      if (signal.aborted) {
+        return;
+      }
+      throw error;
+    }
+    if (signal.aborted) {
+      return;
+    }
+    const rows = history.layout.append(parseCommits(fields)).map(
+      (viewModel): CommitRow => ({ hash: viewModel.historyItem.id, subject: viewModel.historyItem.subject, graph: toRowGraph(viewModel) }),
+    );
+    this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
+    history.posted = true;
   }
 }
 
 type Commit = ISCMHistoryItem & { readonly subject: string };
 
-/** Every field of `-z --format=%H%x00%P%x00%s` output ends in NUL. */
-function parseCommits(output: string): Commit[] {
-  const fields = output.split('\0');
+function parseCommits(fields: readonly string[]): Commit[] {
   const commits: Commit[] = [];
-  for (let i = 0; i + 2 < fields.length; i += 3) {
+  for (let i = 0; i + LOG_FIELDS.length <= fields.length; i += LOG_FIELDS.length) {
     const parents = fields[i + 1] ?? '';
     commits.push({ id: fields[i] ?? '', parentIds: parents === '' ? [] : parents.split(' '), subject: fields[i + 2] ?? '' });
   }

@@ -1,0 +1,101 @@
+import { Fragment, type ComponentChildren, type JSX } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { rowWindow } from './rowWindow';
+
+const OVERSCAN_ROWS = 10;
+/** Rows left below the viewport when the next page is requested. */
+const PREFETCH_ROWS = 100;
+
+export interface VirtualListProps<T> {
+  readonly items: readonly T[];
+  readonly rowHeight: number;
+  readonly itemKey: (item: T) => string;
+  /** One `<li>`, `rowHeight` tall. */
+  readonly renderItem: (item: T) => ComponentChildren;
+  /** Called once per `items` while the viewport is near the end; undefined once nothing more will load. */
+  readonly onNearEnd: (() => void) | undefined;
+  /** Applied whenever items change until the user scrolls: later pages extend the reach, restored file rows shift it. */
+  readonly restoreScrollTop: number | undefined;
+  readonly onScroll: (scrollTop: number) => void;
+}
+
+/** A scrolling list that renders only the rows in view, each `rowHeight` tall. */
+export function VirtualList<T>({
+  items,
+  rowHeight,
+  itemKey,
+  renderItem,
+  onNearEnd,
+  restoreScrollTop,
+  onScroll,
+}: VirtualListProps<T>): JSX.Element {
+  const container = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const pendingRestore = useRef(restoreScrollTop);
+  const restoredTo = useRef<number>(undefined);
+  const requestedFor = useRef<readonly T[]>(undefined);
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (element === null) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      setViewportHeight(element.clientHeight);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    const target = pendingRestore.current;
+    if (element === null || target === undefined || items.length === 0) {
+      return;
+    }
+    // The user scrolled and its scroll event is still queued.
+    if (restoredTo.current !== undefined && element.scrollTop !== restoredTo.current) {
+      pendingRestore.current = undefined;
+      return;
+    }
+    element.scrollTop = target;
+    restoredTo.current = element.scrollTop;
+    setScrollTop(element.scrollTop);
+  }, [items]);
+
+  const { start, end, rowsBelow } = rowWindow(scrollTop, viewportHeight, rowHeight, items.length, OVERSCAN_ROWS);
+
+  useEffect(() => {
+    if (onNearEnd !== undefined && viewportHeight > 0 && rowsBelow < PREFETCH_ROWS && requestedFor.current !== items) {
+      requestedFor.current = items;
+      onNearEnd();
+    }
+  }, [items, onNearEnd, rowsBelow, viewportHeight]);
+
+  return (
+    <div
+      class="rows"
+      ref={container}
+      onScroll={(event) => {
+        const top = event.currentTarget.scrollTop;
+        setScrollTop(top);
+        // A scroll the restore didn't make is the user's: it ends the restore.
+        if (top !== restoredTo.current) {
+          pendingRestore.current = undefined;
+        }
+        if (pendingRestore.current === undefined) {
+          onScroll(top);
+        }
+      }}
+    >
+      <ul class="rows-content" style={{ height: `${String(items.length * rowHeight)}px`, paddingTop: `${String(start * rowHeight)}px` }}>
+        {items.slice(start, end).map((item) => (
+          <Fragment key={itemKey(item)}>{renderItem(item)}</Fragment>
+        ))}
+      </ul>
+    </div>
+  );
+}

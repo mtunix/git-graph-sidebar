@@ -53,10 +53,16 @@ async function createSession(webview: vscode.Webview): Promise<GraphSession> {
   const git = await gitApi();
   const repository = await selectedRepository(git);
   return new GraphSession(
-    { repositoryRoot: repository.rootUri.fsPath, gitPath: git.git.path, pageSize: DEFAULT_PAGE_SIZE },
+    { repositoryRoot: repository.rootUri.fsPath, gitPath: git.git.path, pageSize: pageSize() },
     (message) => void webview.postMessage(message),
     openDiff,
   );
+}
+
+/** The schema's minimum is not enforced on read. */
+function pageSize(): number {
+  const value = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('pageSize');
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_PAGE_SIZE;
 }
 
 async function openDiff({ commit, left, right, preview }: DiffRequest): Promise<void> {

@@ -1,23 +1,27 @@
 import type { JSX } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PROTOCOL_VERSION, type CommitRow, type FileChange, type HostMessage } from '../protocol';
-import { Graph, LanePlaceholder } from './Graph';
-import { flattenRows } from './rows';
+import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
+import { flattenRows, type ViewRow } from './rows';
+import { VirtualList } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [commits, setCommits] = useState<readonly CommitRow[]>([]);
+  const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
   const state = useRef<WebviewState>(vscode.getState() ?? { scrollTop: 0, expanded: [] });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(state.current.expanded));
-  const list = useRef<HTMLUListElement>(null);
-  const restoreScrollTop = useRef<number | undefined>(state.current.scrollTop);
+  const [restoreScrollTop] = useState(() => vscode.getState()?.scrollTop);
   const requested = useRef(new Set<string>());
 
-  const saveState = (patch: Partial<WebviewState>): void => {
-    state.current = { ...state.current, ...patch };
-    vscode.setState(state.current);
-  };
+  const saveState = useCallback(
+    (patch: Partial<WebviewState>): void => {
+      state.current = { ...state.current, ...patch };
+      vscode.setState(state.current);
+    },
+    [vscode],
+  );
 
   useEffect(() => {
     // Only the extension host posts to the webview, and it sends HostMessage.
@@ -25,6 +29,14 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       switch (message.type) {
         case 'rows':
           setCommits(message.rows);
+          setHistoryEnded(false);
+          break;
+        case 'appendRows':
+          if (message.rows.length === 0) {
+            setHistoryEnded(true);
+          } else {
+            setCommits((loaded) => loaded.concat(message.rows));
+          }
           break;
         case 'commitFiles':
           setFiles((current) => new Map(current).set(message.hash, message.files));
@@ -48,19 +60,6 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     }
   }, [vscode, commits, expanded]);
 
-  // The restored scroll position counts the restored file rows above it, so it waits for them.
-  useLayoutEffect(() => {
-    if (
-      list.current !== null &&
-      commits.length > 0 &&
-      restoreScrollTop.current !== undefined &&
-      commits.every(({ hash }) => !expanded.has(hash) || files.has(hash))
-    ) {
-      list.current.scrollTop = restoreScrollTop.current;
-      restoreScrollTop.current = undefined;
-    }
-  }, [commits, expanded, files]);
-
   const toggle = (hash: string): void => {
     const next = new Set(expanded);
     if (!next.delete(hash)) {
@@ -74,19 +73,27 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     vscode.postMessage({ type: 'openDiff', hash, path, preview });
   };
 
+  const loadNextPage = useCallback(() => {
+    vscode.postMessage({ type: 'loadNextPage' });
+  }, [vscode]);
+  const saveScrollTop = useCallback(
+    (scrollTop: number) => {
+      saveState({ scrollTop });
+    },
+    [saveState],
+  );
+  // VirtualList asks for the next page once per rows identity.
+  const rows = useMemo(() => flattenRows(commits, expanded, files), [commits, expanded, files]);
+
   return (
-    <ul
-      class="rows"
-      ref={list}
-      onScroll={(event) => {
-        saveState({ scrollTop: event.currentTarget.scrollTop });
-      }}
-    >
-      {flattenRows(commits, expanded, files).map((row) =>
+    <VirtualList
+      items={rows}
+      rowHeight={SWIMLANE_HEIGHT}
+      itemKey={(row: ViewRow) => (row.kind === 'commit' ? row.commit.hash : `${row.commit.hash}:${row.file.path}`)}
+      renderItem={(row: ViewRow) =>
         row.kind === 'commit' ? (
           <li
             class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
-            key={row.commit.hash}
             onClick={() => {
               toggle(row.commit.hash);
             }}
@@ -96,16 +103,18 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           </li>
         ) : (
           <FileRow
-            key={`${row.commit.hash}:${row.file.path}`}
             commit={row.commit}
             file={row.file}
             onOpen={(preview) => {
               openDiff(row.commit.hash, row.file.path, preview);
             }}
           />
-        ),
-      )}
-    </ul>
+        )
+      }
+      onNearEnd={historyEnded ? undefined : loadNextPage}
+      restoreScrollTop={restoreScrollTop}
+      onScroll={saveScrollTop}
+    />
   );
 }
 

@@ -1,4 +1,6 @@
 {
   "description": "Commit graph in the sidebar.",
-  "view.graph.name": "Git Graph"
+  "view.graph.name": "Git Graph",
+  "config.title": "Git Graph Sidebar",
+  "config.pageSize.description": "Commits loaded per page as you scroll the graph."
 }
