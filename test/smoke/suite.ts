@@ -9,9 +9,9 @@ import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
 import { evaluate, pressFunctionKey } from './devtools';
 
-async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<boolean> {
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) {
       return false;
     }
@@ -37,6 +37,34 @@ async function viewIsShownInSourceControlByDefault(): Promise<void> {
 
   await vscode.commands.executeCommand('workbench.view.scm');
   assert.ok(await waitFor(() => extension.exports.visible), 'view not shown in Source Control');
+}
+
+// Global target: the launch opens no folder. The workbench applies `when` clauses after `update` resolves, so each
+// step waits for the shown view to go before opening the next one.
+async function viewMovesWithTheLocationSetting(): Promise<void> {
+  const extension = graphExtension();
+  const settings = vscode.workspace.getConfiguration('gitGraphSidebar');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  assert.ok(await waitFor(() => extension.exports.visible), 'view not shown in Source Control');
+  try {
+    await settings.update('location', 'activityBar', vscode.ConfigurationTarget.Global);
+    assert.ok(await waitFor(() => !extension.exports.visible), 'view still shown in Source Control');
+    assert.ok(await waitFor(() => partHasAction('activitybar', 'Git Graph')), 'Activity Bar entry not shown');
+    await vscode.commands.executeCommand('workbench.view.extension.gitGraphSidebar');
+    assert.ok(await waitFor(() => extension.exports.visible), 'view not shown in its Activity Bar container');
+    assert.ok(await waitFor(() => partHasAction('sidebar', 'Ref Filter')), 'Ref Filter action not shown in its Activity Bar container');
+  } finally {
+    await settings.update('location', undefined, vscode.ConfigurationTarget.Global);
+  }
+  assert.ok(await waitFor(() => !extension.exports.visible), 'view still shown in its Activity Bar container');
+  assert.ok(await waitFor(async () => !(await partHasAction('activitybar', 'Git Graph'))), 'unused Activity Bar container still shown');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  assert.ok(await waitFor(() => extension.exports.visible), 'view not back in Source Control');
+}
+
+async function partHasAction(part: 'activitybar' | 'sidebar', label: string): Promise<boolean> {
+  const labels = await evaluate(`[...document.querySelectorAll('.part.${part} .action-label')].map((e) => e.getAttribute('aria-label'))`);
+  return Array.isArray(labels) && labels.includes(label);
 }
 
 // Posts the message the webview's click handler posts. The launch opens no folder, so the view resolved by the
@@ -147,6 +175,7 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
 /** Entry point called by @vscode/test-electron inside the extension host. */
 export async function run(): Promise<void> {
   await viewIsShownInSourceControlByDefault();
+  await viewMovesWithTheLocationSetting();
   await clickingAFileOpensAPreviewDiff();
   await f7StepsOnlyInExtensionDiffs();
 }

@@ -45,15 +45,46 @@
           "default": 200,
           "minimum": 1,
           "markdownDescription": "%config.pageSize.description%"
+        },
+        "gitGraphSidebar.location": {
+          "type": "string",
+          "enum": [
+            "scm",
+            "activityBar"
+          ],
+          "enumDescriptions": [
+            "%config.location.scm%",
+            "%config.location.activityBar%"
+          ],
+          "default": "scm",
+          "markdownDescription": "%config.location.description%"
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gitGraphSidebar",
+          "title": "%view.graph.name%",
+          "icon": "media/activity-bar.svg"
+        }
+      ]
     },
     "views": {
       "scm": [
         {
           "type": "webview",
           "id": "gitGraphSidebar.graph",
-          "name": "%view.graph.name%"
+          "name": "%view.graph.name%",
+          "when": "config.gitGraphSidebar.location != activityBar"
+        }
+      ],
+      "gitGraphSidebar": [
+        {
+          "type": "webview",
+          "id": "gitGraphSidebar.activityBarGraph",
+          "name": "%view.graph.name%",
+          "when": "config.gitGraphSidebar.location == activityBar"
         }
       ]
     },
@@ -79,7 +110,7 @@
       "view/title": [
         {
           "command": "gitGraphSidebar.selectRefFilter",
-          "when": "view == gitGraphSidebar.graph",
+          "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
           "group": "navigation"
         }
       ],

@@ -11,7 +11,7 @@ export function activate(context: vscode.ExtensionContext): GraphViewProvider {
   const review = new ReviewController(log);
   context.subscriptions.push(
     log,
-    vscode.window.registerWebviewViewProvider(GraphViewProvider.viewId, provider),
+    ...GraphViewProvider.viewIds.map((id) => vscode.window.registerWebviewViewProvider(id, provider)),
     vscode.workspace.registerTextDocumentContentProvider(REVISION_SCHEME, new RevisionContentProvider()),
     review,
     vscode.commands.registerCommand('gitGraphSidebar.selectRefFilter', () => provider.selectRefFilter()),
