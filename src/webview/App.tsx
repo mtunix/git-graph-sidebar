@@ -393,7 +393,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       >
         {'graph' in row.commit && <Graph graph={row.commit.graph} />}
         <span class="subject">{row.commit.subject}</span>
-        {'refs' in row.commit && <RowRefBadges refs={row.commit.refs} />}
+        <RowRefBadges refs={row.commit.refs} />
         {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
         {!('graph' in row.commit) && (
           <button

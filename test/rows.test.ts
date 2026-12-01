@@ -75,7 +75,7 @@ describe('rowKey', () => {
 
 describe('flattenResults', () => {
   it('puts the files of an expanded search result right below it', () => {
-    const result = { hash: first.hash, subject: 'first', author: 'Ada Lovelace', authorDate: 0 };
+    const result = { hash: first.hash, subject: 'first', refs: [], author: 'Ada Lovelace', authorDate: 0 };
     expect(flattenResults([result], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list')).toEqual([
       { kind: 'commit', commit: result, position: 1 },
       { kind: 'file', commit: result, file: added, position: 1, setSize: 1 },

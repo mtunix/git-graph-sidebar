@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import {
+  GraphColor,
   PROTOCOL_VERSION,
   type HostMessage,
   type JumpToMatchMessage,
@@ -104,15 +105,27 @@ describe('GraphSession search', () => {
     expect(await found(plain.slice(1, 8))).toEqual([]);
   });
 
-  it('posts a match with its subject, author name and author date', async () => {
+  it('posts a match with its subject, author name, author date and refs, coloured and ordered as on a graph row but for lane colours', async () => {
     const hash = await repo.commit('needle', { author: plainAuthor });
+    await repo.tag('v1');
+    await repo.branch('aside');
     start();
     const message = searchMessage('needle');
 
     await session.handle(message);
 
     expect(resultsOf(message.id).flatMap((r) => r.rows)).toEqual([
-      { hash, subject: 'needle', author: 'Plain', authorDate: FIXTURE_EPOCH_SECONDS * 1000 },
+      {
+        hash,
+        subject: 'needle',
+        refs: [
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: GraphColor.historyItemRef },
+          { id: 'refs/heads/aside', name: 'aside', kind: 'branch' },
+          { id: 'refs/tags/v1', name: 'v1', kind: 'tag' },
+        ],
+        author: 'Plain',
+        authorDate: FIXTURE_EPOCH_SECONDS * 1000,
+      },
     ]);
   });
 
@@ -434,7 +447,7 @@ describe('GraphSession search', () => {
 
   it('keeps a commit whole when git pauses in the middle of its output', async () => {
     await repo.commit('only');
-    const record = (hash: string, subject: string): string[] => [hash, subject, '', 'A <a@x>', 'A <a@x>', 'A', '0'];
+    const record = (hash: string, subject: string): string[] => [hash, subject, '', 'A <a@x>', 'A <a@x>', '', 'A', '0'];
     const fields = [...record('a'.repeat(40), 'needle one'), ...record('b'.repeat(40), 'needle two')];
     const part = (from: number, to?: number): string => fields.slice(from, to).map((field) => `${field}\0`).join('');
     const head = join(repo.path, '.git', 'log-head');

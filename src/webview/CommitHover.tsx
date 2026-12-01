@@ -175,7 +175,7 @@ export function CommitHover({
         {stats.files === 1 ? strings.oneFileChanged : fillPlaceholders(strings.filesChanged, [formatNumber(stats.files)])},{' '}
         <span class="additions">+{formatNumber(stats.added)}</span> <span class="deletions">−{formatNumber(stats.removed)}</span>
       </div>
-      {'refs' in commit && commit.refs.length > 0 && (
+      {commit.refs.length > 0 && (
         <>
           <hr />
           <div class="refs">

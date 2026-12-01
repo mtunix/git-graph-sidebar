@@ -20,7 +20,7 @@ import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
-import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
+import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
@@ -530,6 +530,7 @@ export class GraphSession {
       const drawn = selectRefs(refs, this.filter);
       const undrawn = refs.all.filter((ref) => !drawn.some((d) => d.id === ref.id));
       canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
+      const colorRefs = resultRefColorer(refs, drawn);
       this.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
       await searchHistory(compiled, {
         gitPath,
@@ -542,7 +543,8 @@ export class GraphSession {
           for (const row of rows) {
             matches.add(row.hash);
           }
-          this.post({ type: 'searchResults', id, rows, done: false, canSearchAllBranches });
+          const results = rows.map((row) => ({ ...row, refs: colorRefs(row.refs) }));
+          this.post({ type: 'searchResults', id, rows: results, done: false, canSearchAllBranches });
         },
       });
     } catch (error) {
@@ -594,6 +596,18 @@ function graphColorMap(refs: RepositoryRefs, drawn: readonly HistoryRef[]): Map<
     }
   }
   return colorMap;
+}
+
+/** Colours and orders a result's refs as the graph does its rows', but for the lane colours: results have no lanes. */
+function resultRefColorer(refs: RepositoryRefs, drawn: readonly HistoryRef[]): (references: readonly CommitRef[]) => CommitRef[] {
+  const colorMap = graphColorMap(refs, drawn);
+  return (references) =>
+    references
+      .map((ref) => {
+        const color = colorMap.get(ref.id);
+        return color === undefined ? ref : { ...ref, color };
+      })
+      .sort((ref1, ref2) => compareHistoryItemRefs(ref1, ref2, refs.current, refs.upstream, refs.base));
 }
 
 async function isFile(path: string): Promise<boolean> {

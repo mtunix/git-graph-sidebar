@@ -1,7 +1,7 @@
 import type { ChangesRow, CommitRow, FileChange, FileLayout, HistoryRow, SearchResultRow } from '../protocol';
 import { fileTree, type FileTreeEntry } from './fileTree';
 
-/** A commit of the graph, or a Filter-mode search result, which has no lanes or refs. */
+/** A commit of the graph, or a Filter-mode search result, which has no lanes. */
 export type ListedCommit = CommitRow | SearchResultRow;
 
 /** Where a row sits among its siblings, counted from 1, for screen readers; history rows have no known count. */

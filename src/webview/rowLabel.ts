@@ -8,9 +8,8 @@ type LabelStrings = Pick<WebviewStrings, 'incomingChanges' | 'outgoingChanges' |
 export function rowLabel(row: ViewRow<ListedCommit>, strings: LabelStrings, formatDate: (date: number) => string): string {
   switch (row.kind) {
     case 'commit': {
-      const { subject, author, authorDate } = row.commit;
-      const refs = 'refs' in row.commit ? row.commit.refs.map((ref) => ref.name) : [];
-      return [subject, author, formatDate(authorDate), ...refs].join(', ');
+      const { subject, author, authorDate, refs } = row.commit;
+      return [subject, author, formatDate(authorDate), ...refs.map((ref) => ref.name)].join(', ');
     }
     case 'changes':
       return `${changesTitle(row.changes, strings)}, ${row.changes.ref}`;
