@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GraphColor, type ChangesRow, type CommitRow, type FileChange, type RowGraph } from '../src/protocol';
-import { flattenRows, rowKey } from '../src/webview/rows';
+import { flattenResults, flattenRows, rowKey } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
 const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
@@ -51,5 +51,15 @@ describe('rowKey', () => {
   it('keeps a folder and a file of the same path apart', () => {
     const file: FileChange = { status: 'D', path: 'x' };
     expect(rowKey({ kind: 'folder', commit: first, path: 'x', name: 'x', depth: 0 })).not.toBe(rowKey({ kind: 'file', commit: first, file }));
+  });
+});
+
+describe('flattenResults', () => {
+  it('puts the files of an expanded search result right below it', () => {
+    const result = { hash: first.hash, subject: 'first', author: 'Ada Lovelace', authorDate: 0 };
+    expect(flattenResults([result], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list')).toEqual([
+      { kind: 'commit', commit: result },
+      { kind: 'file', commit: result, file: added },
+    ]);
   });
 });

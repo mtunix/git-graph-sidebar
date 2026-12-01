@@ -39,14 +39,22 @@ function spawnGit(gitPath: string, cwd: string, command: string, args: readonly 
   return { child, exit };
 }
 
-/** Runs `git <command> <args>` to completion; aborting `signal` kills git and rejects with an AbortError. */
-export async function runGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal): Promise<string> {
-  return (await runGitBytes(gitPath, cwd, command, args, signal)).toString('utf8');
+/** Runs `git <command> <args>` to completion; aborting `signal` kills git and rejects with an AbortError. `input` goes to
+ * git's stdin. */
+export async function runGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = ''): Promise<string> {
+  return (await runGitBytes(gitPath, cwd, command, args, signal, input)).toString('utf8');
 }
 
 /** `runGit` with raw stdout, for content that may not be text. */
-export async function runGitBytes(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal): Promise<Buffer> {
-  const { child, exit } = spawnGit(gitPath, cwd, command, args, signal);
+export async function runGitBytes(
+  gitPath: string,
+  cwd: string,
+  command: string,
+  args: readonly string[],
+  signal: AbortSignal,
+  input = '',
+): Promise<Buffer> {
+  const { child, exit } = spawnGit(gitPath, cwd, command, args, signal, input);
   const stdout: Buffer[] = [];
   child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
   await exit;

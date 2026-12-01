@@ -1,6 +1,8 @@
 import type { JSX } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
 import type { SearchInput } from '../protocol';
 import { formatNumber, strings } from './l10n';
+import { recallSearch, type Recall } from './searchRecall';
 import { describeSearchResults, type SearchResults } from './searchResults';
 import type { SearchMode } from './vscodeApi';
 
@@ -8,17 +10,53 @@ interface SearchBoxProps {
   readonly input: SearchInput;
   /** Absent while no search is active. */
   readonly results: SearchResults | undefined;
+  /** Earlier queries, newest first. */
+  readonly history: readonly string[];
   readonly onInput: (input: SearchInput) => void;
   readonly mode: SearchMode;
   readonly onModeChange: (mode: SearchMode) => void;
   readonly onKeyDown: (event: KeyboardEvent) => void;
 }
 
-export function SearchBox({ input, results, onInput, mode, onModeChange, onKeyDown }: SearchBoxProps): JSX.Element {
+export function SearchBox({ input, results, history, onInput, mode, onModeChange, onKeyDown }: SearchBoxProps): JSX.Element {
+  const field = useRef<HTMLInputElement>(null);
+  const recall = useRef<Recall>(undefined);
+
+  useEffect(() => {
+    // Ctrl or Cmd, as the find key check of VS Code's webview host page.
+    const focusOnFind = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        field.current?.focus();
+        field.current?.select();
+      }
+    };
+    window.addEventListener('keydown', focusOnFind);
+    return () => {
+      window.removeEventListener('keydown', focusOnFind);
+    };
+  }, []);
+
+  const recallOnArrow = (event: KeyboardEvent): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      // The caret stays where it is.
+      event.preventDefault();
+      const next = recallSearch(recall.current, history, input.text, event.key === 'ArrowUp' ? 'older' : 'newer');
+      if (next !== undefined) {
+        recall.current = next.recall;
+        onInput({ ...input, text: next.text });
+      }
+    }
+  };
+
   return (
     <div class="search">
       <div class={results?.error === undefined ? 'search-field' : 'search-field invalid'}>
         <input
+          ref={field}
           type="text"
           placeholder={strings.searchCommits}
           aria-label={strings.searchCommits}
@@ -28,7 +66,10 @@ export function SearchBox({ input, results, onInput, mode, onModeChange, onKeyDo
           onInput={(event) => {
             onInput({ ...input, text: event.currentTarget.value });
           }}
-          onKeyDown={onKeyDown}
+          onKeyDown={(event) => {
+            onKeyDown(event);
+            recallOnArrow(event);
+          }}
         />
         <Toggle
           label={strings.matchCase}
@@ -59,6 +100,20 @@ export function SearchBox({ input, results, onInput, mode, onModeChange, onKeyDo
       {results !== undefined && (
         <div class={results.error === undefined ? 'search-status' : 'search-status error'} aria-live="polite">
           {describeSearchResults(results, strings, formatNumber)}
+          {mode === 'filter' && results.canSearchAllBranches && (
+            <>
+              {' · '}
+              <button
+                type="button"
+                class="search-scope"
+                onClick={() => {
+                  onInput({ ...input, allBranches: true });
+                }}
+              >
+                {strings.searchAllBranches}
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

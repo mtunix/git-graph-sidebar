@@ -4,16 +4,17 @@ import { appendSearchResults, describeSearchResults, type SearchResults } from '
 
 const a = { hash: 'a'.repeat(40), subject: 'a', author: 'Ada', authorDate: 0 };
 const b = { hash: 'b'.repeat(40), subject: 'b', author: 'Bob', authorDate: 0 };
-const running: SearchResults = { id: 2, rows: [a], done: false, error: undefined };
+const running: SearchResults = { id: 2, rows: [a], done: false, error: undefined, canSearchAllBranches: false };
 
 function message(patch: Partial<SearchResultsMessage>): SearchResultsMessage {
-  return { type: 'searchResults', id: 2, rows: [], done: false, ...patch };
+  return { type: 'searchResults', id: 2, rows: [], done: false, canSearchAllBranches: false, ...patch };
 }
 
 describe('appendSearchResults', () => {
   it.each<[string, SearchResultsMessage, SearchResults]>([
-    ['appends matches of the same search', message({ rows: [b] }), { id: 2, rows: [a, b], done: false, error: undefined }],
-    ['takes done and error from the last message', message({ done: true, error: { message: 'boom' } }), { id: 2, rows: [a], done: true, error: { message: 'boom' } }],
+    ['appends matches of the same search', message({ rows: [b] }), { ...running, rows: [a, b] }],
+    ['takes done and error from the last message', message({ done: true, error: { message: 'boom' } }), { ...running, done: true, error: { message: 'boom' } }],
+    ['takes the "search all branches" flag from the last message', message({ canSearchAllBranches: true }), { ...running, canSearchAllBranches: true }],
     ['drops a message of an earlier search', message({ id: 1, rows: [b], done: true }), running],
   ])('%s', (_, incoming, expected) => {
     expect(appendSearchResults(running, incoming)).toEqual(expected);
@@ -28,7 +29,13 @@ describe('describeSearchResults', () => {
     results: '{0} results',
     repeatedSearchPrefix: 'Use {0} once',
   };
-  const results = (count: number, done: boolean, error?: SearchError): SearchResults => ({ id: 1, rows: Array<typeof a>(count).fill(a), done, error });
+  const results = (count: number, done: boolean, error?: SearchError): SearchResults => ({
+    id: 1,
+    rows: Array<typeof a>(count).fill(a),
+    done,
+    error,
+    canSearchAllBranches: false,
+  });
 
   it.each<[string, SearchResults, string]>([
     ['searching before the first match', results(0, false), 'Searching…'],

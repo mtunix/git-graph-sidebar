@@ -165,6 +165,22 @@ export async function readMergeBase(gitPath: string, cwd: string, refs: Reposito
   }
 }
 
+/** Whether the history of `refs` holds a commit the history of `others` lacks. */
+export async function reachesBeyond(
+  gitPath: string,
+  cwd: string,
+  refs: readonly HistoryRef[],
+  others: readonly HistoryRef[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  const revisions = refs.flatMap((ref) => ref.revision ?? []);
+  if (revisions.length === 0) {
+    return false;
+  }
+  const input = [...revisions, '--not', ...others.flatMap((ref) => ref.revision ?? [])].join('\n');
+  return (await runGit(gitPath, cwd, 'rev-list', ['--max-count=1', '--stdin'], signal, input)).trim() !== '';
+}
+
 /** `filter` with refs that no longer exist dropped; Auto when none of its refs exist. */
 export function normalizeRefFilter(refs: RepositoryRefs, filter: RefFilter): RefFilter {
   if (typeof filter === 'string') {

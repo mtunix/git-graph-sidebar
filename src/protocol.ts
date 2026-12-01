@@ -195,6 +195,8 @@ export interface SearchInput {
   readonly text: string;
   readonly matchCase: boolean;
   readonly regex: boolean;
+  /** Search every branch, not only the refs the ref filter draws. */
+  readonly allBranches: boolean;
 }
 
 /** Webview → host: replaces the running search; text without terms only cancels it. */
@@ -330,6 +332,14 @@ export interface SearchResultsMessage {
   readonly rows: readonly SearchResultRow[];
   readonly done: boolean;
   readonly error?: SearchError;
+  /** The search runs over the ref filter's refs, and some ref is outside them. */
+  readonly canSearchAllBranches: boolean;
+}
+
+/** Host → webview: the workspace's earlier search queries, newest first; sent on `ready` and on every change. */
+export interface SearchHistoryMessage {
+  readonly type: 'searchHistory';
+  readonly entries: readonly string[];
 }
 
 /** Host → webview: scroll to a commit; its row was posted before. */
@@ -347,6 +357,7 @@ export type HostMessage =
   | ReviewFileMessage
   | CommitLinksMessage
   | SearchResultsMessage
+  | SearchHistoryMessage
   | EmptyStateMessage
   | RevealCommitMessage;
 
@@ -395,6 +406,7 @@ export const WEBVIEW_STRING_KEYS = [
   'noCommits',
   'gitFailed',
   'repeatedSearchPrefix',
+  'searchAllBranches',
   'filterResults',
   'showInGraph',
 ] as const;
@@ -482,7 +494,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
       return { type: 'showInGraph', hash: value.hash };
     }
     if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && isSearchInput(value)) {
-      return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex };
+      return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex, allBranches: value.allBranches };
     }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);
@@ -501,6 +513,8 @@ export function isSearchInput(value: unknown): value is SearchInput {
     'matchCase' in value &&
     typeof value.matchCase === 'boolean' &&
     'regex' in value &&
-    typeof value.regex === 'boolean'
+    typeof value.regex === 'boolean' &&
+    'allBranches' in value &&
+    typeof value.allBranches === 'boolean'
   );
 }

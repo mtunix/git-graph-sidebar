@@ -21,7 +21,7 @@ import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
-import { linkedRemote, readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { linkedRemote, reachesBeyond, readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
@@ -489,14 +489,14 @@ export class GraphSession {
     }
   }
 
-  /** Streams matches over the drawn refs' full history; resolves silently once superseded. */
-  private async search({ id, text, matchCase, regex }: SearchMessage, matches: Set<string>): Promise<void> {
+  /** Streams matches over the drawn refs' full history, or every ref's; resolves silently once superseded. */
+  private async search({ id, text, matchCase, regex, allBranches }: SearchMessage, matches: Set<string>): Promise<void> {
     this.searchAbort.abort();
     this.searchAbort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, this.searchAbort.signal]);
     const query = parseSearchQuery(text, { matchCase, regex });
     if (query.terms.length === 0) {
-      this.post({ type: 'searchResults', id, rows: [], done: true });
+      this.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches: false });
       return;
     }
     let compiled: CompiledSearch;
@@ -513,35 +513,40 @@ export class GraphSession {
       this.postSearchError(id, { message: error.message });
       return;
     }
-    this.post({ type: 'searchResults', id, rows: [], done: false });
     const { gitPath, repositoryRoot, pageSize } = this.options;
+    let canSearchAllBranches = false;
     try {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
+      const drawn = selectRefs(refs, this.filter);
+      const undrawn = refs.all.filter((ref) => !drawn.some((d) => d.id === ref.id));
+      canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, undrawn, drawn, signal));
+      this.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
       await searchHistory(compiled, {
         gitPath,
         repositoryRoot,
-        revisions: logRevisions(selectRefs(refs, this.filter)),
+        // A detached HEAD is drawn but in no ref.
+        revisions: logRevisions(allBranches ? [...drawn, ...undrawn] : drawn),
         batchSize: pageSize,
         signal,
         onMatches: (rows) => {
           for (const row of rows) {
             matches.add(row.hash);
           }
-          this.post({ type: 'searchResults', id, rows, done: false });
+          this.post({ type: 'searchResults', id, rows, done: false, canSearchAllBranches });
         },
       });
     } catch (error) {
       if (signal.aborted) {
         return;
       }
-      this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) });
+      this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) }, canSearchAllBranches);
       throw error;
     }
-    this.post({ type: 'searchResults', id, rows: [], done: true });
+    this.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches });
   }
 
-  private postSearchError(id: number, error: SearchError): void {
-    this.post({ type: 'searchResults', id, rows: [], done: true, error });
+  private postSearchError(id: number, error: SearchError, canSearchAllBranches = false): void {
+    this.post({ type: 'searchResults', id, rows: [], done: true, error, canSearchAllBranches });
   }
 }
 
