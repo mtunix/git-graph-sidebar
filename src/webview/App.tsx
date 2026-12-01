@@ -23,7 +23,7 @@ import { flattenResults, flattenRows, rowKey, rowLevel, type ListedCommit, type 
 import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
-import { appendSearchResults, type SearchResults } from './searchResults';
+import { appendSearchResults, layOutSearchResults, type SearchResults } from './searchResults';
 import { hasModifier, treeKeyAction } from './treeKeys';
 import { VirtualList, virtualRowId } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
@@ -52,6 +52,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const flushSearch = useRef<() => void>(undefined);
   const searching = search.text.trim() !== '';
   const [searchMode, setSearchMode] = useState<SearchMode>(state.current.searchMode ?? 'filter');
+  // Read as a search is sent: a click can switch modes before the effect that schedules the search runs.
+  const searchModeNow = useRef(searchMode);
+  /** Whether the last search sent asked for its graph; Highlight needs none, so switching to it keeps the search. */
+  const searchGraphed = useRef(false);
+  /** Counts switches to Filter that search again for the graph. */
+  const [graphRequests, setGraphRequests] = useState(0);
   const filtering = searching && searchMode === 'filter';
   // The commit the host last revealed: the current match.
   const [revealed, setRevealed] = useState<{ readonly key: string }>();
@@ -122,6 +128,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'searchResults':
           setResults((current) => appendSearchResults(current, message));
           break;
+        case 'searchGraph':
+          setResults((current) => layOutSearchResults(current, message));
+          break;
         case 'searchHistory':
           setSearchHistory(message.entries);
           break;
@@ -151,7 +160,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     setResults({ id, rows: [], done: !searching, error: undefined, canSearchAllBranches: false });
     const send = (): void => {
       flushSearch.current = undefined;
-      vscode.postMessage({ type: 'search', id, ...searched });
+      searchGraphed.current = searchModeNow.current === 'filter';
+      vscode.postMessage({ type: 'search', id, ...searched, graph: searchGraphed.current });
     };
     if (restoredSearch.current) {
       restoredSearch.current = false;
@@ -169,7 +179,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       clearTimeout(timer);
       flushSearch.current = undefined;
     };
-  }, [vscode, searched, searching, historyVersion]);
+  }, [vscode, searched, searching, historyVersion, graphRequests]);
 
   // Only listed commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
@@ -235,6 +245,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   const changeSearchMode = (mode: SearchMode): void => {
     hover.hide();
+    searchModeNow.current = mode;
+    // A search the debounce holds back reads the mode as it is sent.
+    if (mode === 'filter' && searching && !searchGraphed.current && flushSearch.current === undefined) {
+      setGraphRequests((requests) => requests + 1);
+    }
     setSearchMode(mode);
     saveState({ searchMode: mode });
   };
@@ -397,7 +412,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         <span class="subject">{row.commit.subject}</span>
         <RowRefBadges refs={row.commit.refs} />
         {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
-        {!('graph' in row.commit) && (
+        {filtering && (
           <button
             type="button"
             class="row-action"
@@ -615,7 +630,7 @@ function FileRow({
 }
 
 /** The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. A search
- * result has no lanes: its files indent by one. */
+ * result without lanes indents its files by one. */
 function FileLanes({ commit }: { readonly commit: ListedCommit }): JSX.Element {
   if (!('graph' in commit)) {
     return <LanePlaceholder lanes={[]} />;

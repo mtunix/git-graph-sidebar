@@ -1,7 +1,7 @@
 import type { ChangesRow, CommitRow, FileChange, FileLayout, HistoryRow, SearchResultRow } from '../protocol';
 import { fileTree, type FileTreeEntry } from './fileTree';
 
-/** A commit of the graph, or a Filter-mode search result, which has no lanes. */
+/** A commit of the graph, or a Filter-mode search result, which has no lanes until the search's graph arrives. */
 export type ListedCommit = CommitRow | SearchResultRow;
 
 /** Where a row sits among its siblings, counted from 1, for screen readers; history rows have no known count. */
@@ -52,11 +52,11 @@ export function flattenRows(
 }
 
 export function flattenResults(
-  results: readonly SearchResultRow[],
+  results: readonly ListedCommit[],
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,
-): ViewRow<SearchResultRow>[] {
+): ViewRow<ListedCommit>[] {
   return results.flatMap((result, index) => withFiles(result, index + 1, expanded, files, layout));
 }
 

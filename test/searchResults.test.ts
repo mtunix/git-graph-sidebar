@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SearchError, SearchResultsMessage } from '../src/protocol';
-import { appendSearchResults, describeSearchResults, type SearchResults } from '../src/webview/searchResults';
+import type { RowGraph, SearchError, SearchResultsMessage } from '../src/protocol';
+import { appendSearchResults, describeSearchResults, layOutSearchResults, type SearchResults } from '../src/webview/searchResults';
 
 const a = { hash: 'a'.repeat(40), subject: 'a', refs: [], author: 'Ada', authorDate: 0 };
 const b = { hash: 'b'.repeat(40), subject: 'b', refs: [], author: 'Bob', authorDate: 0 };
@@ -18,6 +18,18 @@ describe('appendSearchResults', () => {
     ['drops a message of an earlier search', message({ id: 1, rows: [b], done: true }), running],
   ])('%s', (_, incoming, expected) => {
     expect(appendSearchResults(running, incoming)).toEqual(expected);
+  });
+});
+
+describe('layOutSearchResults', () => {
+  const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: 0, nodeKind: 'node', curves: [] };
+  const done: SearchResults = { ...running, rows: [a, b], done: true };
+
+  it.each<[string, number, SearchResults]>([
+    ['replaces the rows of the same search with its graph, in graph order', 2, { ...done, rows: [{ ...b, graph }, { ...a, graph }] }],
+    ['drops the graph of an earlier search', 1, done],
+  ])('%s', (_, id, expected) => {
+    expect(layOutSearchResults(done, { type: 'searchGraph', id, rows: [{ ...b, graph }, { ...a, graph }] })).toEqual(expected);
   });
 });
 

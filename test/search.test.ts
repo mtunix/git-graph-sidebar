@@ -6,16 +6,18 @@ import type { GraphSession } from '../src/core/graphSession';
 import {
   GraphColor,
   PROTOCOL_VERSION,
+  type CommitRow,
   type HostMessage,
   type JumpToMatchMessage,
   type RefFilter,
+  type SearchGraphMessage,
   type SearchMessage,
   type SearchResultsMessage,
 } from '../src/protocol';
 import { FIXTURE_EPOCH_SECONDS, FixtureRepo } from './fixture';
 import { startSession } from './session';
 
-type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex' | 'allBranches'>>;
+type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex' | 'allBranches' | 'graph'>>;
 
 const plainAuthor = { name: 'Plain', email: 'plain@example.com' };
 
@@ -35,7 +37,7 @@ describe('GraphSession search', () => {
   }
 
   function searchMessage(text: string, toggles: Toggles = {}): SearchMessage {
-    return { type: 'search', id: ++lastSearchId, text, matchCase: false, regex: false, allBranches: false, ...toggles };
+    return { type: 'search', id: ++lastSearchId, text, matchCase: false, regex: false, allBranches: false, graph: false, ...toggles };
   }
 
   function resultsOf(id: number): SearchResultsMessage[] {
@@ -689,6 +691,210 @@ describe('GraphSession search', () => {
       expect(await jump(id, 'previous', f1)).toBe(m1);
       expect(await jump(id, 'previous', m1)).toBe(m2);
       expect(await jump(id, 'previous')).toBe(m1);
+    });
+  });
+
+  describe('Filter-mode graph', () => {
+    function graphOf(id: number): SearchGraphMessage[] {
+      return messages.filter((m): m is SearchGraphMessage => m.type === 'searchGraph' && m.id === id);
+    }
+
+    /** Each drawn row's parents, by subject, first parent first, read back from its lanes: what the graph shows, edge by edge. */
+    function edges(rows: readonly CommitRow[]): Record<string, string[]> {
+      const parents: Record<string, string[]> = {};
+      // The row each lane leaves from, and which of its parents the lane leads to.
+      let lanes: { readonly child: string; readonly parent: number }[] = [];
+      for (const { subject, graph } of rows) {
+        parents[subject] = [];
+        for (const curve of graph.curves) {
+          const ending = curve.kind === 'merge' ? curve.from : curve.kind === 'intoNode' ? graph.node : undefined;
+          if (ending !== undefined) {
+            const lane = lanes[ending];
+            if (lane === undefined) {
+              throw new Error(`${subject}: lane ${String(ending)} comes from no row`);
+            }
+            (parents[lane.child] ?? [])[lane.parent] = subject;
+          }
+        }
+        const next: typeof lanes = [];
+        let branches = 0;
+        for (const curve of graph.curves) {
+          if (curve.kind === 'lane') {
+            next[curve.to] = lanes[curve.from] ?? { child: '?', parent: 0 };
+          } else if (curve.kind === 'branch') {
+            next[curve.to] = { child: subject, parent: ++branches };
+          } else if (curve.kind === 'outOfNode') {
+            next[graph.node] = { child: subject, parent: 0 };
+          }
+        }
+        lanes = next;
+      }
+      return parents;
+    }
+
+    /** A completed Filter-mode search's graph, as edges. */
+    async function graphed(text: string, toggles: Toggles = {}): Promise<Record<string, string[]>> {
+      const message = searchMessage(text, { graph: true, ...toggles });
+      await session.handle(message);
+      const graphs = graphOf(message.id);
+      expect(graphs).toHaveLength(1);
+      return edges(graphs[0]?.rows ?? []);
+    }
+
+    it('links each match to the nearest matching commit several hidden commits back', async () => {
+      await repo.commit('needle root');
+      await repo.commit('hidden 1');
+      await repo.commit('hidden 2');
+      await repo.commit('needle middle');
+      await repo.commit('hidden 3');
+      await repo.commit('hidden 4');
+      await repo.commit('hidden 5');
+      await repo.commit('needle top');
+      await repo.commit('hidden head');
+      start();
+
+      expect(await graphed('needle')).toEqual({ 'needle top': ['needle middle'], 'needle middle': ['needle root'], 'needle root': [] });
+    });
+
+    it('draws a matching merge with both of its branches', async () => {
+      await repo.commit('needle root');
+      await repo.branch('feature');
+      await repo.commit('hidden on main');
+      await repo.commit('needle on main');
+      await repo.checkout('feature');
+      await repo.commit('hidden on feature');
+      await repo.commit('needle on feature');
+      await repo.checkout('main');
+      await repo.merge('needle merge', 'feature');
+      start();
+
+      expect(await graphed('needle')).toEqual({
+        'needle merge': ['needle on main', 'needle on feature'],
+        'needle on feature': ['needle root'],
+        'needle on main': ['needle root'],
+        'needle root': [],
+      });
+    });
+
+    it('links a match to both branches a hidden merge below it joins', async () => {
+      await repo.commit('needle root');
+      await repo.branch('feature');
+      await repo.commit('needle on main');
+      await repo.checkout('feature');
+      await repo.commit('needle on feature');
+      await repo.checkout('main');
+      await repo.merge('hidden merge', 'feature');
+      await repo.commit('needle top');
+      start();
+
+      expect(await graphed('needle')).toEqual({
+        'needle top': ['needle on main', 'needle on feature'],
+        'needle on feature': ['needle root'],
+        'needle on main': ['needle root'],
+        'needle root': [],
+      });
+    });
+
+    it.each(['path:a', 'code:needle', 'before:2023-06-05', 'after:2023-05-01 msg:m'])(
+      'links matches of %s, which git limits, through the commits git hides',
+      async (query) => {
+        vi.stubEnv('TZ', 'UTC');
+        const early = new Date('2023-06-01T12:00:00Z');
+        const late = new Date('2023-06-10T12:00:00Z');
+        await repo.commit('m1', { files: { a: 'needle\n' }, date: early });
+        await repo.commit('h1', { files: { b: '1' }, date: late });
+        await repo.commit('h2', { files: { b: '2' }, date: late });
+        await repo.commit('m2', { files: { a: '' }, date: early });
+        await repo.commit('h3', { files: { b: '3' }, date: late });
+        start();
+
+
+        expect(await graphed(query)).toEqual({ m2: ['m1'], m1: [] });
+      },
+    );
+
+    it('posts the graph once the search is done, after its streamed matches', async () => {
+      await repo.commit('needle one');
+      await repo.commit('hidden');
+      await repo.commit('needle two');
+      start({ pageSize: 1 });
+      const message = searchMessage('needle', { graph: true });
+
+      await session.handle(message);
+
+      expect(
+        messages.flatMap((m) =>
+          m.type === 'searchResults' ? [`${m.done ? 'done' : 'running'}: ${m.rows.map((r) => r.subject).join()}`] : m.type === 'searchGraph' ? [`graph: ${m.rows.map((r) => r.subject).join()}`] : [],
+        ),
+      ).toEqual(['running: ', 'running: needle two', 'running: needle one', 'done: ', 'graph: needle two,needle one']);
+    });
+
+    it.each<[string, string, Toggles]>([
+      ['in Highlight mode', 'needle', { graph: false }],
+      ['without matches', 'nothing', { graph: true }],
+    ])('posts no graph %s', async (_, text, toggles) => {
+      await repo.commit('needle');
+      start();
+      const message = searchMessage(text, toggles);
+
+      await session.handle(message);
+
+      expect(resultsOf(message.id).at(-1)).toMatchObject({ done: true });
+      expect(graphOf(message.id)).toEqual([]);
+    });
+
+    it('kills the graph of a search superseded while git walks its ancestry', async () => {
+      await repo.commit('needle');
+      const git = await gatedGit('git "$@" || exit\ncase " $* " in *" --format=%H%x00%P "*) wait_gate ;; esac');
+      const first = searchMessage('needle', { graph: true });
+      const second = searchMessage('needle');
+      let superseding: Promise<void> | undefined;
+      start({
+        gitPath: git.path,
+        onPost: (message) => {
+          if (message.type === 'searchResults' && message.id === first.id && message.done) {
+            superseding ??= session.handle(second);
+          }
+        },
+      });
+
+      // The gate never opens: this resolves only once git is killed.
+      await session.handle(first);
+      await superseding;
+
+      expect(graphOf(first.id)).toEqual([]);
+      expect(resultsOf(second.id).at(-1)).toMatchObject({ done: true });
+    });
+
+    it('reports a git failure walking the ancestry as the search error and rejects', async () => {
+      await repo.commit('needle');
+      const git = await gatedGit('case " $* " in *" --format=%H%x00%P "*) echo boom >&2; exit 1 ;; esac\nexec git "$@"');
+      start({ gitPath: git.path });
+      const message = searchMessage('needle', { graph: true });
+
+      await expect(session.handle(message)).rejects.toThrow(/^git log exited with code 1: boom$/);
+      expect(errorMessage(resultsOf(message.id).at(-1))).toBe('git log exited with code 1: boom');
+      expect(graphOf(message.id)).toEqual([]);
+    });
+
+    it('colours result lanes, nodes and refs as the graph does the same commits', async () => {
+      await repo.commit('needle root');
+      await repo.addRemote('origin');
+      await repo.commit('needle pushed');
+      await repo.push('origin', 'main', { setUpstream: true });
+      await repo.commit('hidden');
+      await repo.commit('needle head');
+      start();
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      const message = searchMessage('needle', { graph: true });
+      await session.handle(message);
+      const drawing = ({ subject, graph, refs }: CommitRow): unknown => ({ subject, nodeKind: graph.nodeKind, nodeColor: graph.nodeColor, refs });
+
+      const results = graphOf(message.id).flatMap((m) => m.rows.map(drawing));
+      const graph = messages.flatMap((m) => (m.type === 'rows' ? m.rows.flatMap((row) => ('hash' in row && row.subject.startsWith('needle') ? [drawing(row)] : [])) : []));
+
+      expect(results).toEqual(graph);
+      expect(results).toMatchObject([{ nodeKind: 'HEAD', nodeColor: GraphColor.historyItemRef }, { nodeColor: GraphColor.historyItemRemoteRef }, {}]);
     });
   });
 });

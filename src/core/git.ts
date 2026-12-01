@@ -22,6 +22,11 @@ export function epochMilliseconds(seconds: string | undefined): number {
   return Number(seconds) * 1000;
 }
 
+/** A `%P` field: the parents' hashes. */
+export function parseParentIds(field: string | undefined): string[] {
+  return field === undefined || field === '' ? [] : field.split(' ');
+}
+
 /** `input` goes to git's stdin. */
 function spawnGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = ''): GitProcess {
   const child = spawn(gitPath, [command, ...args], { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
