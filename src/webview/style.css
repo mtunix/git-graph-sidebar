@@ -185,7 +185,22 @@ body {
   opacity: 0.95;
 }
 
-.row:focus {
+/* Read by screen readers only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rows-content:focus {
+  outline: none;
+}
+
+/* VS Code's `.monaco-list:focus .monaco-list-row.focused`. */
+.rows-content:focus > .row.focused {
   outline: 1px solid var(--vscode-list-focusOutline);
   outline-offset: -1px;
 }

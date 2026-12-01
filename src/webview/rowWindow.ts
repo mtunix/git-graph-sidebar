@@ -18,11 +18,17 @@ export function rowWindow(scrollTop: number, viewportHeight: number, rowHeight: 
   };
 }
 
-/** Where a fixed-height list scrolls to show row `index`: unchanged when the row is in full view, else centred. */
-export function revealScrollTop(index: number, scrollTop: number, viewportHeight: number, rowHeight: number): number {
+/** `centre` for a jump, `nearest` for a step: the least scroll, as VS Code's trees move focus. */
+export type RevealAlign = 'centre' | 'nearest';
+
+/** Where a fixed-height list scrolls to show row `index`: unchanged when the row is in full view. */
+export function revealScrollTop(index: number, scrollTop: number, viewportHeight: number, rowHeight: number, align: RevealAlign): number {
   const top = index * rowHeight;
   if (top >= scrollTop && top + rowHeight <= scrollTop + viewportHeight) {
     return scrollTop;
+  }
+  if (align === 'nearest') {
+    return top < scrollTop ? top : top + rowHeight - viewportHeight;
   }
   return Math.max(0, top - (viewportHeight - rowHeight) / 2);
 }

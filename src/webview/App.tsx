@@ -1,4 +1,4 @@
-import type { CSSProperties, JSX } from 'preact';
+import type { CSSProperties, HTMLAttributes, JSX, LiHTMLAttributes } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   PROTOCOL_VERSION,
@@ -18,11 +18,14 @@ import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
-import { flattenResults, flattenRows, rowKey, type ListedCommit, type ViewRow } from './rows';
+import { changesTitle, rowLabel } from './rowLabel';
+import { flattenResults, flattenRows, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
+import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared } from './searchInput';
 import { appendSearchResults, type SearchResults } from './searchResults';
-import { VirtualList } from './VirtualList';
+import { treeKeyAction } from './treeKeys';
+import { VirtualList, virtualRowId } from './VirtualList';
 import type { SearchMode, VsCodeApi, WebviewState } from './vscodeApi';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -50,8 +53,14 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const searching = search.text.trim() !== '';
   const [searchMode, setSearchMode] = useState<SearchMode>(state.current.searchMode ?? 'filter');
   const filtering = searching && searchMode === 'filter';
-  // The commit the host last revealed, the current match; each reveal is a new object, which scrolls the graph to it.
+  // The commit the host last revealed: the current match.
   const [revealed, setRevealed] = useState<{ readonly key: string }>();
+  // Each new object scrolls the shown list to its row.
+  const [reveal, setReveal] = useState<{ readonly key: string; readonly align: RevealAlign }>();
+  // One focused row for whichever list is shown: graph and results key commits alike.
+  const [focusedKey, setFocusedKey] = useState<string>();
+  // The message listener outlives renders; it calls the latest render's handler.
+  const showHoverRequests = useRef<() => void>(undefined);
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
@@ -114,6 +123,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'revealCommit':
           setRevealed({ key: message.hash });
+          setReveal({ key: message.hash, align: 'centre' });
+          // Tabbing into the tree lands on the current match.
+          setFocusedKey(message.hash);
+          break;
+        case 'showHover':
+          showHoverRequests.current?.();
           break;
       }
     };
@@ -183,11 +198,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     vscode.postMessage({ type: 'openDiff', hash, path, preview });
   };
 
-  // Rows take focus on click only (tabIndex -1) until #18's keyboard navigation.
-  const startReviewOnF7 = (hash: string, path?: string): ((event: KeyboardEvent) => void) => (event) => {
-    if (event.key !== 'F7' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
+  const startReview = (hash: string, path?: string): void => {
     if (path !== undefined) {
       vscode.postMessage({ type: 'startReview', hash, path });
       return;
@@ -256,27 +267,118 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   );
   const matchClass = (hash: string): string => (matches.has(hash) ? (hash === revealed?.key ? ' match current-match' : ' match') : '');
   const resultRows = useMemo(() => flattenResults(results.rows, expanded, files, fileLayout), [results.rows, expanded, files, fileLayout]);
+  const currentMatch = useMemo(
+    () => (revealed === undefined || !matches.has(revealed.key) ? undefined : rows.find((row) => row.kind === 'commit' && row.commit.hash === revealed.key)),
+    [revealed, matches, rows],
+  );
 
-  const renderRow = (row: ViewRow<ListedCommit>): JSX.Element =>
-    row.kind === 'changes' ? (
-      <ChangesItem row={row.changes} />
+  const listed: readonly ViewRow<ListedCommit>[] = filtering ? resultRows : rows;
+  // Kept by key: rows above the focused one come and go as commits expand and collapse.
+  const focusedIndex = useMemo(() => (focusedKey === undefined ? -1 : listed.findIndex((row) => rowKey(row) === focusedKey)), [listed, focusedKey]);
+  // -1 while more may load.
+  const listSize = filtering ? (results.done ? results.rows.length : -1) : historyEnded ? (commits?.length ?? 0) : -1;
+  const focusedElement = (): HTMLElement | null => document.getElementById(virtualRowId(focusedIndex));
+
+  const onTreeKeyDown = (event: KeyboardEvent): void => {
+    const action = treeKeyAction(event, listed, focusedIndex, expanded);
+    if (action === undefined) {
+      return;
+    }
+    event.preventDefault();
+    hover.hide();
+    switch (action.kind) {
+      case 'focus': {
+        const row = listed[action.index];
+        if (row !== undefined) {
+          setFocusedKey(rowKey(row));
+          setReveal({ key: rowKey(row), align: 'nearest' });
+        }
+        break;
+      }
+      case 'toggle':
+        toggle(action.hash);
+        break;
+      case 'open':
+        openDiff(action.hash, action.path, action.preview);
+        break;
+      case 'review':
+        startReview(action.hash, action.path);
+        break;
+    }
+  };
+
+  // Shift+F10 and the menu key target the tree; VS Code reads the menu's context from the event's target and up.
+  const onTreeContextMenu = (event: MouseEvent): void => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    event.stopPropagation();
+    const row = focusedElement();
+    if (row !== null) {
+      const { left, bottom } = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+    }
+  };
+
+  showHoverRequests.current = () => {
+    const row = listed[focusedIndex];
+    const element = focusedElement();
+    const tree = element?.parentElement ?? null;
+    if (row?.kind === 'commit' && element !== null && tree !== null && document.activeElement === tree && document.hasFocus()) {
+      hover.showFor(row.commit, element, tree);
+    }
+  };
+
+  const treeAttributes: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'> = {
+    role: 'tree',
+    'aria-label': strings.graphLabel,
+    tabIndex: 0,
+    onKeyDown: onTreeKeyDown,
+    onContextMenu: onTreeContextMenu,
+    onFocus: (event) => {
+      vscode.postMessage({ type: 'treeFocus', focused: true });
+      // VS Code's trees focus a row as they gain focus; a click then moves it to the clicked row.
+      if (focusedIndex === -1 && listed.length > 0) {
+        const scroller = event.currentTarget.parentElement;
+        const firstVisible = Math.ceil((scroller?.scrollTop ?? 0) / SWIMLANE_HEIGHT);
+        const row = listed[Math.min(firstVisible, listed.length - 1)];
+        setFocusedKey(row === undefined ? undefined : rowKey(row));
+      }
+    },
+    onBlur: () => {
+      vscode.postMessage({ type: 'treeFocus', focused: false });
+    },
+  };
+
+  const renderRow = (row: ViewRow<ListedCommit>, index: number): JSX.Element => {
+    const item: TreeItemProps = {
+      row,
+      index,
+      focused: index === focusedIndex,
+      listSize,
+      focusRow: () => {
+        setFocusedKey(rowKey(row));
+      },
+    };
+    return row.kind === 'changes' ? (
+      <ChangesItem item={item} row={row.changes} />
     ) : row.kind === 'folder' ? (
-      <li class="row folder" title={row.path}>
+      <TreeItem item={item} class="row folder" expanded title={row.path}>
         <FileLanes commit={row.commit} />
         <span class="name" style={indent(row.depth)}>
           {row.name}
         </span>
-      </li>
+      </TreeItem>
     ) : row.kind === 'commit' ? (
-      <li
+      <TreeItem
+        item={item}
         class={(expanded.has(row.commit.hash) ? 'row expanded' : 'row') + matchClass(row.commit.hash)}
-        tabIndex={-1}
+        expanded={expanded.has(row.commit.hash)}
         data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
         onClick={() => {
           toggle(row.commit.hash);
         }}
         onContextMenu={hover.hide}
-        onKeyDown={startReviewOnF7(row.commit.hash)}
         onMouseEnter={(event) => {
           hover.enterRow(row.commit, event.currentTarget);
         }}
@@ -301,9 +403,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
             <span class="codicon codicon-target" />
           </button>
         )}
-      </li>
+      </TreeItem>
     ) : (
       <FileRow
+        item={item}
         commit={row.commit}
         file={row.file}
         depth={row.depth}
@@ -311,13 +414,14 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         onOpen={(preview) => {
           openDiff(row.commit.hash, row.file.path, preview);
         }}
-        onKeyDown={startReviewOnF7(row.commit.hash, row.file.path)}
       />
     );
+  };
 
   if (emptyState !== undefined) {
+    // Replaces the whole view; an alert is read out as it appears.
     return (
-      <div class="empty-state">
+      <div class="empty-state" role="alert">
         <p>{strings[emptyState.reason]}</p>
         {emptyState.reason === 'gitFailed' && <p class="detail">{emptyState.message}</p>}
       </div>
@@ -326,6 +430,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   return (
     <div class="app" onKeyDown={clearSearchOnEscape}>
+      {/* Focus stays in the search box while Enter moves between matches. */}
+      <div class="visually-hidden" aria-live="polite">
+        {currentMatch === undefined ? '' : rowLabel(currentMatch, strings, formatRelativeDate)}
+      </div>
       <SearchBox
         input={search}
         results={searching ? results : undefined}
@@ -342,6 +450,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           rowHeight={SWIMLANE_HEIGHT}
           itemKey={rowKey}
           renderItem={renderRow}
+          listAttributes={treeAttributes}
+          activeIndex={focusedIndex}
+          reveal={reveal}
           onNearEnd={undefined}
           restoreScrollTop={undefined}
           onScroll={hover.hide}
@@ -353,10 +464,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           rowHeight={SWIMLANE_HEIGHT}
           itemKey={rowKey}
           renderItem={renderRow}
+          listAttributes={treeAttributes}
+          activeIndex={focusedIndex}
           onNearEnd={historyEnded ? undefined : loadNextPage}
           // Read at mount: the graph remounts where it was before the search.
           restoreScrollTop={state.current.scrollTop}
-          reveal={revealed}
+          reveal={reveal}
           onScroll={(scrollTop) => {
             hover.hide();
             saveScrollTop(scrollTop);
@@ -394,26 +507,69 @@ function menuContext(context: RowMenuContext): string {
   return JSON.stringify({ ...context, preventDefaultContextMenuItems: true });
 }
 
-function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
+interface TreeItemProps {
+  readonly row: ViewRow<ListedCommit>;
+  readonly index: number;
+  /** VS Code's list focus: the row keys act on, outlined while the tree has focus. */
+  readonly focused: boolean;
+  /** Top-level rows in the list; -1 while more may load. */
+  readonly listSize: number;
+  /** Called on click. */
+  readonly focusRow: () => void;
+}
+
+/** A row of the tree; the `<ul>` keeps DOM focus and points at the focused row, so focus survives the row scrolling out of the rendered window. */
+function TreeItem({
+  item: { row, index, focused, listSize, focusRow },
+  class: className,
+  expanded,
+  onClick,
+  ...attributes
+}: {
+  readonly item: TreeItemProps;
+  readonly class: string;
+  readonly expanded?: boolean;
+} & Omit<LiHTMLAttributes, 'class' | 'role' | 'id'>): JSX.Element {
   return (
-    <li class="row">
+    <li
+      {...attributes}
+      id={virtualRowId(index)}
+      role="treeitem"
+      class={focused ? `${className} focused` : className}
+      aria-level={rowLevel(row)}
+      aria-posinset={row.position}
+      aria-setsize={'setSize' in row ? row.setSize : listSize}
+      aria-expanded={expanded}
+      aria-label={rowLabel(row, strings, formatRelativeDate)}
+      onClick={(event) => {
+        focusRow();
+        onClick?.(event);
+      }}
+    />
+  );
+}
+
+function ChangesItem({ item, row }: { readonly item: TreeItemProps; readonly row: ChangesRow }): JSX.Element {
+  return (
+    <TreeItem item={item} class="row">
       <Graph graph={row.graph} />
       <span class="subject">
-        {row.direction === 'incoming' ? strings.incomingChanges : strings.outgoingChanges}
+        {changesTitle(row, strings)}
         <span class="description">{row.ref}</span>
       </span>
-    </li>
+    </TreeItem>
   );
 }
 
 function FileRow({
+  item,
   commit,
   file,
   depth,
   current,
   onOpen,
-  onKeyDown,
 }: {
+  readonly item: TreeItemProps;
   readonly commit: ListedCommit;
   readonly file: FileChange;
   /** Tree layout only. */
@@ -421,14 +577,13 @@ function FileRow({
   /** Shown in the review's diff. */
   readonly current: boolean;
   readonly onOpen: (preview: boolean) => void;
-  readonly onKeyDown: (event: KeyboardEvent) => void;
 }): JSX.Element {
   const slash = file.path.lastIndexOf('/');
   return (
-    <li
+    <TreeItem
+      item={item}
       class={current ? 'row file current' : 'row file'}
       aria-current={current}
-      tabIndex={-1}
       data-vscode-context={menuContext({ webviewSection: 'file', hash: commit.hash, path: file.path })}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
@@ -437,7 +592,6 @@ function FileRow({
       onDblClick={() => {
         onOpen(false);
       }}
-      onKeyDown={onKeyDown}
     >
       <FileLanes commit={commit} />
       <span class="name" style={indent(depth ?? 0)}>
@@ -446,7 +600,7 @@ function FileRow({
       {/* Empty in tree layout, where folder rows show the directory; it still pushes the status right. */}
       <span class="description">{depth === undefined ? file.path.slice(0, Math.max(slash, 0)) : ''}</span>
       <span class={`status status-${file.status}`}>{file.status}</span>
-    </li>
+    </TreeItem>
   );
 }
 

@@ -7,7 +7,7 @@ import { REVISION_SCHEME, toDiffRequest } from '../../src/core/revision';
 import { openDiff, type GraphViewProvider } from '../../src/extension/graphViewProvider';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey } from './devtools';
+import { clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey, pressNamedKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -168,7 +168,15 @@ async function viewReaches(condition: string, message: string): Promise<void> {
   assert.fail(`${message}: ${condition}${failure}`);
 }
 
-// Real F7 on a focused commit row, then on a clicked file row; the view marks each file the review moves to.
+const TREE = "view.querySelector('[role=tree]')";
+const FOCUSED_ROW = `${TREE}.querySelector('.row.focused')`;
+
+/** Gives the tree DOM focus; the webview takes a while to accept it after being shown. */
+async function focusTree(): Promise<void> {
+  await viewReaches(`(${TREE}.focus(), view.hasFocus() && view.activeElement === ${TREE})`, 'tree not focused');
+}
+
+// Real F7 on the commit row ↓ focuses, then on a clicked file row; the view marks each file the review moves to.
 async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   try {
     await repo.commit('add', { files: { 'a.txt': TEN_LINES, 'b.txt': TEN_LINES } });
@@ -180,7 +188,8 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
     const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'review me')?.parentElement";
     await viewReaches(`${row} !== undefined`, 'commit not listed');
 
-    await viewReaches(`(${row}.focus(), view.hasFocus() && view.activeElement === ${row})`, 'commit row not focused');
+    await focusTree();
+    await viewReaches(`${FOCUSED_ROW} === ${row}`, 'commit row not focused');
     await pressFunctionKey(7);
 
     await viewReaches("view.querySelectorAll('.row.file').length === 2", 'commit not expanded');
@@ -195,14 +204,18 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
     await viewReaches(`${current} === undefined`, 'file still marked after its diff closed');
 
     const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'b.txt')";
-    // A mouse click focuses the row before its click handler runs.
-    await viewReaches(`(${fileRow}.focus(), view.hasFocus() && view.activeElement === ${fileRow})`, 'file row not focused');
+    // A mouse click focuses the tree before the row's click handler runs.
+    await focusTree();
     await evaluateInView(`${fileRow}.click()`);
     await visibleEditor(revisionOf('/b.txt'));
     await sleep(500);
-    assert.equal(await evaluateInView(`view.hasFocus() && view.activeElement === ${fileRow}`), true, 'clicked file row lost focus to its diff');
+    assert.equal(
+      await evaluateInView(`view.hasFocus() && view.activeElement === ${TREE} && ${FOCUSED_ROW} === ${fileRow}`),
+      true,
+      'clicked file row lost focus to its diff',
+    );
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await evaluateInView(`${fileRow}.focus()`);
+    await focusTree();
     await pressFunctionKey(7);
 
     await cursorReaches(await visibleEditor(revisionOf('/b.txt')), 5);
@@ -235,6 +248,7 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await viewReaches(`view.querySelectorAll('.row.match').length === 2 && ${subjectListed('between')}`, 'graph not highlighting matches');
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
     await viewReaches(`${currentMatch} === 'needle new'`, 'Enter did not wrap to the first match');
+    assert.match(String(await evaluateInView("view.querySelector('[aria-live]')?.textContent")), /^needle new, /, 'current match not announced');
   } finally {
     await evaluateInView(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${filterToggle}.click()`);
     await typeSearch('');
@@ -282,13 +296,17 @@ const ROW_MENU_LABELS: readonly unknown[] = [
   'Copy Relative Path',
 ];
 
-/** Right-clicks `row` the way the view's own `contextmenu` event reaches VS Code; returns the menu's row item labels.
- * Other extensions and the workbench (chat) add items to every webview's menu. */
+/** Right-clicks `row` the way the view's own `contextmenu` event reaches VS Code; returns the menu's row item labels. */
 async function openRowMenu(row: string): Promise<unknown[]> {
   await evaluateInView(`(row => {
     const { left, top } = row.getBoundingClientRect();
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 10 }));
   })(${row})`);
+  return rowMenuItems();
+}
+
+/** The open context menu's row item labels; other extensions and the workbench (chat) add items to every webview's menu. */
+async function rowMenuItems(): Promise<unknown[]> {
   const labels = `${MENU_ITEMS}.map((item) => item.querySelector('.action-label')?.textContent)`;
   let shown: unknown[] = [];
   await waitFor(async () => {
@@ -336,6 +354,67 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Real key presses; the tree keeps DOM focus while its focused row leaves the rendered window.
+async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
+  try {
+    for (let i = 0; i < 80; i++) {
+      await repo.commit(`filler ${String(i)}`);
+    }
+    const hash = await repo.commit('walk me', { files: { 'w.txt': 'w\n' } });
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'walk me')?.parentElement";
+    await viewReaches(`${row} !== undefined`, 'commit not listed');
+    await focusTree();
+
+    await viewReaches(`${FOCUSED_ROW} === ${row} && ${TREE}.getAttribute('aria-activedescendant') === ${row}.id`, 'tree focused no row');
+    assert.match(String(await evaluateInView(`${row}.getAttribute('aria-label')`)), /^walk me, Ada Lovelace, .+, main$/);
+    // Show Hover: the workbench resolves the chord the webview forwards.
+    await pressKey('k', 'KeyK', 75, { ctrl: true });
+    await pressKey('i', 'KeyI', 73, { ctrl: true });
+    await viewReaches(
+      `view.querySelector('.hover .full-hash')?.textContent === '${hash}' && view.activeElement === view.querySelector('.hover')`,
+      'Ctrl+K Ctrl+I showed no focused hover card',
+    );
+    await pressNamedKey('Escape');
+    await viewReaches(`view.querySelector('.hover') === null && view.activeElement === ${TREE}`, 'Escape did not return focus to the tree');
+    await pressFunctionKey(10, { shift: true });
+    assert.ok((await rowMenuItems()).includes('Copy Commit Hash'), 'Shift+F10 opened no menu of the focused row');
+    await pressNamedKey('Escape');
+    await focusTree();
+
+    await pressNamedKey('ArrowRight');
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && view.querySelector('.row.file') !== null`, 'commit not expanded');
+    await pressNamedKey('ArrowRight');
+    await viewReaches(`${FOCUSED_ROW}?.getAttribute('aria-label') === 'w.txt, Added'`, 'file row not focused');
+    await pressNamedKey('Enter');
+    const tab = await waitFor(() => {
+      const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      return input instanceof vscode.TabInputTextDiff && input.modified.path === '/w.txt' && input.modified.query.includes(hash);
+    });
+    assert.ok(tab, 'Enter opened no diff of the file');
+    await focusTree();
+    await pressNamedKey('ArrowLeft');
+    await viewReaches(`${FOCUSED_ROW} === ${row}`, 'commit row not focused again');
+    await pressNamedKey('ArrowLeft');
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'false' && view.querySelector('.row.file') === null`, 'commit not collapsed');
+
+    // A window that draws no frames defers scroll events; a user's scroll always has one.
+    await evaluateInView("(rows => { rows.scrollTop = 1e6; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
+    await viewReaches(`${FOCUSED_ROW} === null && !${TREE}.hasAttribute('aria-activedescendant')`, 'focused row still rendered');
+    assert.equal(await evaluateInView(`view.activeElement === ${TREE}`), true, 'tree lost focus with its focused row');
+    await evaluateInView("(rows => { rows.scrollTop = 0; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
+    await viewReaches(`${FOCUSED_ROW} === ${row} && ${TREE}.getAttribute('aria-activedescendant') === ${row}.id`, 'focus not back on its row');
+    await evaluateInView("(rows => { rows.scrollTop = 1e6; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
+    await pressNamedKey('ArrowDown');
+    await viewReaches(`${FOCUSED_ROW}?.querySelector('.subject')?.textContent === 'filler 79'`, 'next row not focused and revealed');
+    // The view restores its saved scroll position; later tests expect the newest commits in view.
+    await evaluateInView("(rows => { rows.scrollTop = 0; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 // Real keys in the search box; ↑ recalls the query from workspace state through the host.
 async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
   const box = "view.querySelector('.search-field input')";
@@ -350,7 +429,7 @@ async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
     await vscode.commands.executeCommand('workbench.view.explorer');
     await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
     await viewReaches(`${row('find me')} !== undefined`, 'commit not listed');
-    await viewReaches(`(${row('find me')}.focus(), view.hasFocus() && view.activeElement === ${row('find me')})`, 'commit row not focused');
+    await focusTree();
 
     await pressKey('f', 'KeyF', 70, { ctrl: true });
     await viewReaches(`view.activeElement === ${box}`, 'Ctrl+F did not focus the search box');
@@ -371,10 +450,10 @@ async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
     await evaluateInView(`${row('find me elsewhere')}.click()`);
     const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'found.txt')";
     await viewReaches(`${fileRow} !== undefined`, 'search result not expanded');
-    await evaluateInView(`(${fileRow}.focus(), ${fileRow}.click())`);
+    await evaluateInView(`(${TREE}.focus(), ${fileRow}.click())`);
     await visibleEditor((uri) => uri.scheme === REVISION_SCHEME && uri.path === '/found.txt');
 
-    await viewReaches(`view.hasFocus() && view.activeElement === ${fileRow}`, 'result file row not focused');
+    await viewReaches(`view.hasFocus() && view.activeElement === ${TREE} && ${FOCUSED_ROW} === ${fileRow}`, 'result file row not focused');
     await pressKey('Escape', 'Escape', 27);
     await viewReaches(`${box}.value === '' && view.querySelector('.row .graph') !== null`, 'Esc on a result did not bring the graph back');
     await evaluateInView(`${box}.focus()`);
@@ -510,6 +589,7 @@ export async function run(): Promise<void> {
     await f7InTheSidebarStartsTheReview(viewRepo);
     await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
+    await keysWalkTheTree(viewRepo);
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await thePickerSwitchesTheRepository();

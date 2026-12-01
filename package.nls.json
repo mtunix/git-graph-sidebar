@@ -22,5 +22,6 @@
   "command.openFileAtRevision": "Open File at Revision",
   "command.openCurrentFile": "Open Current File",
   "command.revealFileInExplorer": "Reveal in Explorer",
-  "command.copyRelativePath": "Copy Relative Path"
+  "command.copyRelativePath": "Copy Relative Path",
+  "command.showHover": "Show Hover"
 }
