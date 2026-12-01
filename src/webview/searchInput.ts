@@ -12,3 +12,16 @@ export type SearchMode = 'filter' | 'highlight';
 export function searchedInput(input: SearchInput, mode: SearchMode): SearchInput {
   return mode === 'highlight' && input.allBranches ? { ...input, allBranches: false } : input;
 }
+
+/** The graph's scroll across a search: saved as the search starts, handed back to restore as it ends. */
+export function scrollAcrossSearch(
+  wasSearching: boolean,
+  searching: boolean,
+  scrollTop: number,
+  saved: number | undefined,
+): { readonly saved: number | undefined; readonly restore: number | undefined } {
+  if (searching) {
+    return { saved: wasSearching ? saved : scrollTop, restore: undefined };
+  }
+  return { saved: undefined, restore: saved };
+}

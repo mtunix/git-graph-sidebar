@@ -22,7 +22,7 @@ import { changesTitle, rowLabel } from './rowLabel';
 import { flattenResults, flattenRows, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
 import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
-import { narrowWhenCleared, searchedInput, type SearchMode } from './searchInput';
+import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
 import { appendSearchResults, type SearchResults } from './searchResults';
 import { treeKeyAction } from './treeKeys';
 import { VirtualList, virtualRowId } from './VirtualList';
@@ -57,6 +57,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [revealed, setRevealed] = useState<{ readonly key: string }>();
   // Each new object scrolls the shown list to its row.
   const [reveal, setReveal] = useState<{ readonly key: string; readonly align: RevealAlign }>();
+  // Each new object scrolls the mounted graph.
+  const [graphScroll, setGraphScroll] = useState<{ readonly top: number }>();
   // One focused row for whichever list is shown: graph and results key commits alike.
   const [focusedKey, setFocusedKey] = useState<string>();
   // The message listener outlives renders; it calls the latest render's handler.
@@ -214,8 +216,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const changeSearch = (input: SearchInput): void => {
     hover.hide();
     const next = narrowWhenCleared(input);
+    const { saved, restore } = scrollAcrossSearch(searching, next.text.trim() !== '', state.current.scrollTop, state.current.preSearchScrollTop);
     setSearch(next);
-    saveState({ search: next });
+    saveState({ search: next, preSearchScrollTop: saved, ...(restore === undefined ? {} : { scrollTop: restore }) });
+    if (restore !== undefined) {
+      setGraphScroll({ top: restore });
+    }
   };
 
   // Anywhere in the view: in the search box, or on a result being reviewed.
@@ -471,6 +477,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           // Read at mount: the graph remounts where it was before the search.
           restoreScrollTop={state.current.scrollTop}
           reveal={reveal}
+          scrollTo={graphScroll}
           onScroll={(scrollTop) => {
             hover.hide();
             saveScrollTop(scrollTop);

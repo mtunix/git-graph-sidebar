@@ -19,6 +19,8 @@ export interface VirtualListProps<T> {
   readonly onScroll: (scrollTop: number) => void;
   /** Each new object scrolls the item with this key into view, ending any restore. */
   readonly reveal?: { readonly key: string; readonly align: RevealAlign } | undefined;
+  /** Each new object scrolls to `top`, ending any restore. */
+  readonly scrollTo?: { readonly top: number } | undefined;
   /** Spread onto the `<ul>`, e.g. the tree role and its key handling. */
   readonly listAttributes?: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'>;
   /** The `<ul>`'s active descendant while rendered. */
@@ -39,6 +41,7 @@ export function VirtualList<T>({
   restoreScrollTop,
   onScroll,
   reveal,
+  scrollTo,
   listAttributes,
   activeIndex = -1,
 }: VirtualListProps<T>): JSX.Element {
@@ -94,6 +97,17 @@ export function VirtualList<T>({
     element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight, reveal.align);
     setScrollTop(element.scrollTop);
   }, [reveal]);
+
+  const scrolledToAtMount = useRef(scrollTo);
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (element === null || scrollTo === undefined || scrollTo === scrolledToAtMount.current) {
+      return;
+    }
+    pendingRestore.current = undefined;
+    element.scrollTop = scrollTo.top;
+    setScrollTop(element.scrollTop);
+  }, [scrollTo]);
 
   const { start, end, rowsBelow } = rowWindow(scrollTop, viewportHeight, rowHeight, items.length, OVERSCAN_ROWS);
 
