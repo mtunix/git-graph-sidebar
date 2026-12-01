@@ -1,5 +1,5 @@
 {
-  "description": "Commit graph in the sidebar.",
+  "description": "Read-only git commit graph in the sidebar, next to your changes.",
   "view.graph.name": "Git Graph",
   "config.title": "Git Graph Sidebar",
   "config.pageSize.description": "Commits loaded per page as you scroll the graph.",
