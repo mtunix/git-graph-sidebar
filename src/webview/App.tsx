@@ -1,7 +1,9 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PROTOCOL_VERSION, type CommitRow, type FileChange, type HostMessage } from '../protocol';
+import { PROTOCOL_VERSION, type CommitDetails, type CommitRow, type FileChange, type HostMessage } from '../protocol';
+import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
+import { formatRelativeDate } from './l10n';
 import { RowRefBadges } from './RefBadges';
 import { flattenRows, type ViewRow } from './rows';
 import { VirtualList } from './VirtualList';
@@ -15,6 +17,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(state.current.expanded));
   const [restoreScrollTop] = useState(() => vscode.getState()?.scrollTop);
   const requested = useRef(new Set<string>());
+  const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
+  const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
+  const hover = useHover();
 
   const saveState = useCallback(
     (patch: Partial<WebviewState>): void => {
@@ -42,6 +47,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'commitFiles':
           setFiles((current) => new Map(current).set(message.hash, message.files));
           break;
+        case 'commitDetails':
+          setDetails((current) => new Map(current).set(message.hash, message.details));
+          break;
+        case 'settings':
+          setShowAuthorAndDate(message.showAuthorAndDate);
+          break;
       }
     };
     window.addEventListener('message', onMessage);
@@ -60,6 +71,15 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       }
     }
   }, [vscode, commits, expanded]);
+
+  const hovered = hover.target?.commit.hash;
+  // Asks again on each hover until details arrive: a failed load posts no reply.
+  useEffect(() => {
+    if (hovered !== undefined && !details.has(hovered)) {
+      vscode.postMessage({ type: 'loadCommitDetails', hash: hovered });
+    }
+  }, [vscode, hovered, details]);
+  const hoveredDetails = hovered === undefined ? undefined : details.get(hovered);
 
   const toggle = (hash: string): void => {
     const next = new Set(expanded);
@@ -87,36 +107,64 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const rows = useMemo(() => flattenRows(commits, expanded, files), [commits, expanded, files]);
 
   return (
-    <VirtualList
-      items={rows}
-      rowHeight={SWIMLANE_HEIGHT}
-      itemKey={(row: ViewRow) => (row.kind === 'commit' ? row.commit.hash : `${row.commit.hash}:${row.file.path}`)}
-      renderItem={(row: ViewRow) =>
-        row.kind === 'commit' ? (
-          <li
-            class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
-            onClick={() => {
-              toggle(row.commit.hash);
-            }}
-          >
-            <Graph graph={row.commit.graph} />
-            <span class="subject">{row.commit.subject}</span>
-            <RowRefBadges refs={row.commit.refs} />
-          </li>
-        ) : (
-          <FileRow
-            commit={row.commit}
-            file={row.file}
-            onOpen={(preview) => {
-              openDiff(row.commit.hash, row.file.path, preview);
-            }}
-          />
-        )
-      }
-      onNearEnd={historyEnded ? undefined : loadNextPage}
-      restoreScrollTop={restoreScrollTop}
-      onScroll={saveScrollTop}
-    />
+    <>
+      <VirtualList
+        items={rows}
+        rowHeight={SWIMLANE_HEIGHT}
+        itemKey={(row: ViewRow) => (row.kind === 'commit' ? row.commit.hash : `${row.commit.hash}:${row.file.path}`)}
+        renderItem={(row: ViewRow) =>
+          row.kind === 'commit' ? (
+            <li
+              class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
+              onClick={() => {
+                toggle(row.commit.hash);
+              }}
+              onMouseEnter={(event) => {
+                hover.enterRow(row.commit, event.currentTarget);
+              }}
+              onMouseLeave={hover.leave}
+            >
+              <Graph graph={row.commit.graph} />
+              <span class="subject">{row.commit.subject}</span>
+              <RowRefBadges refs={row.commit.refs} />
+              {showAuthorAndDate && (
+                <>
+                  <span class="row-detail author">{row.commit.author}</span>
+                  <span class="row-detail">{formatRelativeDate(row.commit.authorDate)}</span>
+                </>
+              )}
+            </li>
+          ) : (
+            <FileRow
+              commit={row.commit}
+              file={row.file}
+              onOpen={(preview) => {
+                openDiff(row.commit.hash, row.file.path, preview);
+              }}
+            />
+          )
+        }
+        onNearEnd={historyEnded ? undefined : loadNextPage}
+        restoreScrollTop={restoreScrollTop}
+        onScroll={(scrollTop) => {
+          hover.hide();
+          saveScrollTop(scrollTop);
+        }}
+      />
+      {hover.target !== undefined && hoveredDetails !== undefined && (
+        <CommitHover
+          key={hover.target.commit.hash}
+          target={hover.target}
+          details={hoveredDetails}
+          onEnter={hover.enterCard}
+          onLeave={hover.leave}
+          onHide={hover.hide}
+          onCopyHash={(hash) => {
+            vscode.postMessage({ type: 'copyHash', hash });
+          }}
+        />
+      )}
+    </>
   );
 }
 

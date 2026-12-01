@@ -3,8 +3,8 @@ import { GraphColor, type CommitRow, type FileChange, type RowGraph } from '../s
 import { flattenRows } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
-const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [] };
-const second: CommitRow = { hash: '2'.repeat(40), subject: 'second', graph, refs: [] };
+const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
+const second: CommitRow = { hash: '2'.repeat(40), subject: 'second', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
 const added: FileChange = { status: 'A', path: 'a.txt' };
 const deleted: FileChange = { status: 'D', path: 'b.txt' };
 

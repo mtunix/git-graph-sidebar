@@ -9,21 +9,28 @@ import { FixtureRepo } from './fixture';
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 const nextPage = { type: 'loadNextPage' };
 const { foreground1: F1, foreground2: F2, historyItemRef: R, historyItemRemoteRef: REMOTE, historyItemBaseRef: BASE } = GraphColor;
+const GRACE = { name: 'Grace Hopper', email: 'grace@example.com' };
 
 describe('GraphSession', () => {
   let repo: FixtureRepo;
   let session: GraphSession;
   let messages: HostMessage[];
   let diffs: DiffRequest[];
+  let copied: string[];
 
   function start(pageSize: number, refFilter?: RefFilter): void {
     messages = [];
     diffs = [];
+    copied = [];
     session = new GraphSession(
       { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
       (diff) => {
         diffs.push(diff);
+        return Promise.resolve();
+      },
+      (text) => {
+        copied.push(text);
         return Promise.resolve();
       },
     );
@@ -72,9 +79,24 @@ describe('GraphSession', () => {
     ]);
   });
 
+  it('gives each row its author and author date', async () => {
+    const hash = await repo.commit('only', {
+      author: GRACE,
+      date: new Date('2024-02-01T10:00:00Z'),
+      committerDate: new Date('2024-03-01T10:00:00Z'),
+    });
+    start(200);
+
+    await session.handle(ready);
+
+    expect(messages).toEqual([
+      { type: 'rows', rows: [expect.objectContaining({ hash, author: 'Grace Hopper', authorDate: Date.parse('2024-02-01T10:00:00Z') })] },
+    ]);
+  });
+
   describe('paging', () => {
     function pages(): [string, readonly CommitRow[]][] {
-      return messages.flatMap((message): [string, readonly CommitRow[]][] => (message.type === 'commitFiles' ? [] : [[message.type, message.rows]]));
+      return messages.flatMap((message): [string, readonly CommitRow[]][] => (message.type === 'rows' || message.type === 'appendRows' ? [[message.type, message.rows]] : []));
     }
 
     function hashes(): [string, string[]][] {
@@ -272,6 +294,71 @@ describe('GraphSession', () => {
     });
   });
 
+  describe('loadCommitDetails', () => {
+    async function details(hash: string): Promise<HostMessage[]> {
+      start(200);
+      await session.handle({ type: 'loadCommitDetails', hash });
+      return messages;
+    }
+
+    it('details a commit: author, a differing committer with their own date, full message, stats against its first parent', async () => {
+      await repo.commit('add', { files: { 'a.txt': 'a\nb\n', 'gone.txt': 'g\n' } });
+      const hash = await repo.commit('subject', {
+        body: 'Body <b>line</b>\n\n  indented',
+        files: { 'a.txt': 'a\nB\nc\n', 'gone.txt': null, 'image.bin': 'PNG\0\x01' },
+        committer: GRACE,
+        date: new Date('2024-02-01T10:00:00Z'),
+        committerDate: new Date('2024-03-01T10:00:00Z'),
+      });
+
+      expect(await details(hash)).toEqual([
+        {
+          type: 'commitDetails',
+          hash,
+          details: {
+            author: { name: 'Ada Lovelace', email: 'ada@example.com', date: Date.parse('2024-02-01T10:00:00Z') },
+            committer: { name: 'Grace Hopper', email: 'grace@example.com', date: Date.parse('2024-03-01T10:00:00Z') },
+            message: 'subject\n\nBody <b>line</b>\n\n  indented',
+            stats: { files: 3, added: 2, removed: 2 },
+          },
+        },
+      ]);
+    });
+
+    it('details a root commit against the empty tree, without a committer when it is the author', async () => {
+      const hash = await repo.commit('root', { files: { 'a.txt': 'a\nb\n' }, date: new Date('2024-02-01T10:00:00Z') });
+
+      expect(await details(hash)).toEqual([
+        {
+          type: 'commitDetails',
+          hash,
+          details: {
+            author: { name: 'Ada Lovelace', email: 'ada@example.com', date: Date.parse('2024-02-01T10:00:00Z') },
+            message: 'root',
+            stats: { files: 1, added: 2, removed: 0 },
+          },
+        },
+      ]);
+    });
+
+    it('details the committer when only the email differs', async () => {
+      const hash = await repo.commit('only', { committer: { name: 'Ada Lovelace', email: 'ada@work.example' } });
+
+      const [message] = await details(hash);
+
+      expect(message?.type === 'commitDetails' ? message.details.committer?.email : undefined).toBe('ada@work.example');
+    });
+  });
+
+  it('copies a full hash to the clipboard', async () => {
+    const hash = await repo.commit('only');
+    start(200);
+
+    await session.handle({ type: 'copyHash', hash });
+
+    expect(copied).toEqual([hash]);
+  });
+
   describe('openDiff', () => {
     let parent: string;
     let hash: string;
@@ -347,6 +434,8 @@ describe('GraphSession', () => {
     ['an expandCommit whose hash is not an object name', { type: 'expandCommit', hash: '--output=/tmp/x' }],
     ['an openDiff whose hash is not an object name', { type: 'openDiff', hash: 'HEAD', path: 'a.txt', preview: true }],
     ['an openDiff whose preview is not a boolean', { type: 'openDiff', hash: '0'.repeat(40), path: 'a.txt', preview: 'yes' }],
+    ['a loadCommitDetails whose hash is not an object name', { type: 'loadCommitDetails', hash: '--output=/tmp/x' }],
+    ['a copyHash whose hash is not an object name', { type: 'copyHash', hash: 'HEAD' }],
   ])('rejects %s', async (_, message) => {
     await repo.commit('only');
     start(200);

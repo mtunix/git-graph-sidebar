@@ -3,9 +3,10 @@ import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
-import { isRefFilter, type RefFilter, type SetRefFilterMessage } from '../protocol';
+import { isRefFilter, type RefFilter, type SetRefFilterMessage, type SettingsMessage } from '../protocol';
 import { pickRefFilter } from './refFilterPicker';
 import type { API, GitExtension, Repository } from './vendor/git';
+import { webviewStrings } from './webviewStrings';
 
 interface HostedView {
   readonly view: vscode.WebviewView;
@@ -36,8 +37,20 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
 
     const hosted: HostedView = { view, session: createSession(view.webview, this.workspaceState).catch(this.logError) };
     this.views.add(hosted);
-    view.webview.onDidReceiveMessage((message: unknown) => this.forward(hosted.session, message));
+    view.webview.onDidReceiveMessage((message: unknown) => {
+      // Every load of the webview, also after it was hidden, starts with `ready`.
+      if (isReadyMessage(message)) {
+        postSettings(view.webview);
+      }
+      return this.forward(hosted.session, message);
+    });
+    const settingsListener = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(`gitGraphSidebar.${SHOW_AUTHOR_AND_DATE}`)) {
+        postSettings(view.webview);
+      }
+    });
     view.onDidDispose(() => {
+      settingsListener.dispose();
       this.views.delete(hosted);
       void hosted.session.then((s) => {
         s?.dispose();
@@ -100,7 +113,23 @@ async function createSession(webview: vscode.Webview, workspaceState: vscode.Mem
     },
     (message) => void webview.postMessage(message),
     openDiff,
+    async (text) => {
+      await vscode.env.clipboard.writeText(text);
+    },
   );
+}
+
+const SHOW_AUTHOR_AND_DATE = 'showAuthorAndDate';
+
+/** Type only; the session validates the rest. */
+function isReadyMessage(message: unknown): boolean {
+  return typeof message === 'object' && message !== null && 'type' in message && message.type === 'ready';
+}
+
+function postSettings(webview: vscode.Webview): void {
+  const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
+  const message: SettingsMessage = { type: 'settings', showAuthorAndDate };
+  void webview.postMessage(message);
 }
 
 function refFilterKey(repositoryRoot: string): string {
@@ -151,6 +180,8 @@ function selectedRepository(git: API): Promise<Repository> {
 function renderHtml(webview: vscode.Webview, dist: vscode.Uri): string {
   const script = webview.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js')).toString();
   const style = webview.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.css')).toString();
+  // `<` escaped: a string can't close the data block.
+  const strings = JSON.stringify(webviewStrings()).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="${vscode.env.language}">
 <head>
@@ -158,6 +189,6 @@ function renderHtml(webview: vscode.Webview, dist: vscode.Uri): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${webview.cspSource}; style-src ${webview.cspSource}; font-src ${webview.cspSource};">
 <link rel="stylesheet" href="${style}">
 </head>
-<body><script src="${script}"></script></body>
+<body><script type="application/json" id="strings">${strings}</script><script src="${script}"></script></body>
 </html>`;
 }

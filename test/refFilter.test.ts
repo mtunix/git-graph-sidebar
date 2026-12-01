@@ -16,11 +16,12 @@ describe('GraphSession ref filter', () => {
       { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
       () => Promise.resolve(),
+      () => Promise.resolve(),
     );
   }
 
   function rows(): (readonly CommitRow[])[] {
-    return messages.flatMap((message) => (message.type === 'commitFiles' ? [] : [message.rows]));
+    return messages.flatMap((message) => (message.type === 'rows' || message.type === 'appendRows' ? [message.rows] : []));
   }
 
   /** Subjects of every page posted, newest first. */
