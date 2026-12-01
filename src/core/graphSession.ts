@@ -6,6 +6,7 @@ import {
   parseWebviewMessage,
   type CommitDetails,
   type CommitRef,
+  type CommitRow,
   type FileChange,
   type HistoryRow,
   type HostMessage,
@@ -14,18 +15,19 @@ import {
   type ReviewFileMessage,
   type SearchError,
   type SearchMessage,
+  type SearchResultRow,
   type WebviewMessage,
 } from '../protocol';
 import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
-import { epochMilliseconds, GitFieldStream } from './git';
-import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
+import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
+import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, type LaneLayoutOptions, type LaneLayoutViewModel } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
-import { searchHistory } from './search';
+import { readMatchGraph, searchHistory, type HistoryWalk } from './search';
 import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
 
 export const DEFAULT_PAGE_SIZE = 200;
@@ -374,26 +376,10 @@ export class GraphSession {
             signal,
             revisions.join('\n'),
           );
-    const refsAt = new Map<string, HistoryRef[]>();
-    for (const ref of refs.all) {
-      const at = ref.revision === undefined ? undefined : refsAt.get(ref.revision);
-      if (at !== undefined) {
-        at.push(ref);
-      } else if (ref.revision !== undefined) {
-        refsAt.set(ref.revision, [ref]);
-      }
-    }
     const addIncomingChanges = draws(drawn, refs.upstream);
     const addOutgoingChanges = draws(drawn, refs.current);
     const layout = new LaneLayout({
-      colorMap: graphColorMap(refs, drawn),
-      currentHistoryItemRef: refs.current,
-      currentHistoryItemRemoteRef: refs.upstream,
-      currentHistoryItemBaseRef: refs.base,
-      findHistoryItem: (id) => {
-        const references = refsAt.get(id);
-        return references === undefined ? undefined : { id, parentIds: [], references };
-      },
+      ...layoutOptions(refs, drawn),
       addIncomingChanges,
       addOutgoingChanges,
       mergeBase: addIncomingChanges || addOutgoingChanges ? await readMergeBase(gitPath, repositoryRoot, refs, signal) : undefined,
@@ -423,22 +409,14 @@ export class GraphSession {
     }
     const commits = parseCommits(fields);
     const rows = graph.layout.append(commits).map((viewModel): HistoryRow => {
-      const rowGraph = toRowGraph(viewModel);
       switch (viewModel.kind) {
         case 'incoming-changes':
-          return { direction: 'incoming', ref: viewModel.historyItem.author, graph: rowGraph };
+          return { direction: 'incoming', ref: viewModel.historyItem.author, graph: toRowGraph(viewModel) };
         case 'outgoing-changes':
-          return { direction: 'outgoing', ref: viewModel.historyItem.author, graph: rowGraph };
+          return { direction: 'outgoing', ref: viewModel.historyItem.author, graph: toRowGraph(viewModel) };
         case 'HEAD':
         case 'node':
-          return {
-            hash: viewModel.historyItem.id,
-            subject: viewModel.historyItem.subject,
-            graph: rowGraph,
-            refs: viewModel.historyItem.references,
-            author: viewModel.historyItem.author,
-            authorDate: viewModel.historyItem.authorDate,
-          };
+          return commitRow(viewModel);
       }
     });
     const commitLinks = graph.commitUrl !== undefined;
@@ -514,7 +492,7 @@ export class GraphSession {
   }
 
   /** Streams matches over the drawn refs' full history, or every ref's; resolves silently once superseded. */
-  private async search({ id, text, matchCase, regex, allBranches }: SearchMessage, matches: Set<string>): Promise<void> {
+  private async search({ id, text, matchCase, regex, allBranches, graph }: SearchMessage, matches: Set<string>): Promise<void> {
     this.searchAbort.abort();
     this.searchAbort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, this.searchAbort.signal]);
@@ -539,28 +517,34 @@ export class GraphSession {
     }
     const { gitPath, repositoryRoot, pageSize } = this.options;
     let canSearchAllBranches = false;
+    const found = new Map<string, SearchResultRow>();
     try {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
       const drawn = selectRefs(refs, this.filter);
       const undrawn = refs.all.filter((ref) => !draws(drawn, ref));
+      // A detached HEAD is drawn but in no ref.
+      const searched = allBranches ? [...drawn, ...undrawn] : drawn;
       canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
       const colorRefs = resultRefColorer(refs, drawn);
       this.host.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
+      const walk = { gitPath, repositoryRoot, revisions: revisionsOf(searched), batchSize: pageSize, signal };
       await searchHistory(compiled, {
-        gitPath,
-        repositoryRoot,
-        // A detached HEAD is drawn but in no ref.
-        revisions: revisionsOf(allBranches ? [...drawn, ...undrawn] : drawn),
-        batchSize: pageSize,
-        signal,
+        ...walk,
         onMatches: (rows) => {
           for (const row of rows) {
             matches.add(row.hash);
+            if (graph) {
+              found.set(row.hash, row);
+            }
           }
           const results = rows.map((row) => ({ ...row, refs: colorRefs(row.refs) }));
           this.host.post({ type: 'searchResults', id, rows: results, done: false, canSearchAllBranches });
         },
       });
+      this.host.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches });
+      if (found.size > 0) {
+        this.host.post({ type: 'searchGraph', id, rows: await layOutMatches(found, walk, layoutOptions(refs, searched)) });
+      }
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -568,7 +552,6 @@ export class GraphSession {
       this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) }, canSearchAllBranches);
       throw error;
     }
-    this.host.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches });
   }
 
   private postSearchError(id: number, error: SearchError, canSearchAllBranches = false): void {
@@ -593,6 +576,44 @@ function nearestMatch(
     }
   }
   return nearest;
+}
+
+/** The matches as a graph of their own, laid out as `options` lay out the graph. */
+async function layOutMatches(found: ReadonlyMap<string, SearchResultRow>, walk: HistoryWalk, options: LaneLayoutOptions): Promise<CommitRow[]> {
+  const commits = (await readMatchGraph(new Set(found.keys()), walk)).flatMap(({ id, parentIds }) => {
+    const row = found.get(id);
+    return row === undefined ? [] : [{ ...row, id, parentIds, references: row.refs }];
+  });
+  // Without incoming and outgoing changes in the options, the layout adds no changes rows.
+  return new LaneLayout(options).append(commits).flatMap((viewModel) => (viewModel.kind === 'HEAD' || viewModel.kind === 'node' ? [commitRow(viewModel)] : []));
+}
+
+/** What lays out rows as the graph of `drawn` does: colours, and the current, upstream and base refs. */
+function layoutOptions(refs: RepositoryRefs, drawn: readonly HistoryRef[]): LaneLayoutOptions {
+  const refsAt = new Map<string, HistoryRef[]>();
+  for (const ref of refs.all) {
+    const at = ref.revision === undefined ? undefined : refsAt.get(ref.revision);
+    if (at !== undefined) {
+      at.push(ref);
+    } else if (ref.revision !== undefined) {
+      refsAt.set(ref.revision, [ref]);
+    }
+  }
+  return {
+    colorMap: graphColorMap(refs, drawn),
+    currentHistoryItemRef: refs.current,
+    currentHistoryItemRemoteRef: refs.upstream,
+    currentHistoryItemBaseRef: refs.base,
+    findHistoryItem: (id) => {
+      const references = refsAt.get(id);
+      return references === undefined ? undefined : { id, parentIds: [], references };
+    },
+  };
+}
+
+function commitRow(viewModel: LaneLayoutViewModel<Commit> & { readonly kind: 'HEAD' | 'node' }): CommitRow {
+  const { id, subject, references, author, authorDate } = viewModel.historyItem;
+  return { hash: id, subject, graph: toRowGraph(viewModel), refs: references, author, authorDate };
 }
 
 function draws(drawn: readonly HistoryRef[], ref: HistoryRef | undefined): boolean {
@@ -649,10 +670,9 @@ type Commit = ISCMHistoryItem & {
 function parseCommits(fields: readonly string[]): Commit[] {
   const commits: Commit[] = [];
   for (let i = 0; i + LOG_FIELDS.length <= fields.length; i += LOG_FIELDS.length) {
-    const parents = fields[i + 1] ?? '';
     commits.push({
       id: fields[i] ?? '',
-      parentIds: parents === '' ? [] : parents.split(' '),
+      parentIds: parseParentIds(fields[i + 1]),
       subject: fields[i + 2] ?? '',
       references: parseDecorations(fields[i + 3] ?? ''),
       author: fields[i + 4] ?? '',

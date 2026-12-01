@@ -242,6 +242,7 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await typeSearch('needle');
     const result = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'needle old')?.parentElement";
     await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result} !== undefined`, 'results not listed');
+    await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result}.querySelector('svg.graph') !== null`, 'results not drawn as a graph');
 
     await evaluateInView(`${result}.querySelector('.row-action').click()`);
 
@@ -251,6 +252,11 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
     await viewReaches(`${currentMatch} === 'needle new'`, 'Enter did not wrap to the first match');
     assert.match(String(await evaluateInView("view.querySelector('[aria-live]')?.textContent")), /^needle new, /, 'current match not announced');
+    // A search typed in Highlight mode asks for no graph; Filter asks again.
+    await typeSearch('needle old');
+    await viewReaches("view.querySelectorAll('.row.match').length === 1", 'Highlight search not run');
+    await evaluateInView(`${filterToggle}.click()`);
+    await viewReaches(`${result}?.querySelector('svg.graph') != null`, 'results not drawn as a graph after switching back to Filter');
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await viewReaches("view.querySelector('.rows').scrollTop === 200", 'Escape did not restore the scroll from before the search');
   } finally {

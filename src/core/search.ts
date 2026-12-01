@@ -1,17 +1,22 @@
 import type { SearchResultRow } from '../protocol';
 import { parseDecorations } from './decorations';
-import { epochMilliseconds, GitFieldStream } from './git';
+import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
+import type { ISCMHistoryItem } from './laneLayout';
 import type { CompiledSearch, SearchCommit } from './searchQuery';
 
-export interface SearchRunOptions {
+/** A `git log` over the revisions' history, read in batches. */
+export interface HistoryWalk {
   readonly gitPath: string;
   readonly repositoryRoot: string;
-  /** Revisions whose history is searched; none searches nothing. */
+  /** Revisions whose history is walked; none walks nothing. */
   readonly revisions: readonly string[];
-  /** Most commits read per batch; a batch takes what git printed so far. Each batch's matches arrive in one `onMatches`. */
+  /** Most commits read per batch; a batch takes what git printed so far. */
   readonly batchSize: number;
   readonly signal: AbortSignal;
-  /** Newest first. */
+}
+
+export interface SearchRunOptions extends HistoryWalk {
+  /** Newest first; once per batch with matches. */
   readonly onMatches: (rows: SearchResultRow[]) => void;
 }
 
@@ -61,4 +66,83 @@ function readRecord([hash = '', subject = '', body = '', author = '', committer 
     commit: { hash, subject, body: body.trimEnd(), author, committer },
     row: { hash, subject, refs: parseDecorations(refs), author: authorName, authorDate: epochMilliseconds(authorTime) },
   };
+}
+
+/** The matches newest first in topological order, their parents their nearest matching ancestors, first parent's first. */
+export async function readMatchGraph(
+  matches: ReadonlySet<string>,
+  { gitPath, repositoryRoot, revisions, batchSize, signal }: HistoryWalk,
+): Promise<ISCMHistoryItem[]> {
+  if (revisions.length === 0) {
+    return [];
+  }
+  const log = new GitFieldStream(gitPath, repositoryRoot, 'log', ['-z', '--topo-order', '--format=%H%x00%P', '--stdin'], signal, revisions.join('\n'));
+  // Holds only the unread commits a match's hidden ancestry reached: per commit, the matches waiting on it.
+  const waiting = new Map<string, Paths>();
+  // Per match, its nearest matching ancestors.
+  const found = new Map<string, Paths>();
+  for (;;) {
+    const fields = await log.read(2 * batchSize, 2);
+    signal.throwIfAborted();
+    if (fields.length === 0) {
+      break;
+    }
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const id = fields[i] ?? '';
+      const parentIds = parseParentIds(fields[i + 1]);
+      const waiters = waiting.get(id);
+      waiting.delete(id);
+      if (matches.has(id)) {
+        for (const [match, path] of waiters ?? []) {
+          found.get(match)?.set(id, path);
+        }
+        found.set(id, new Map());
+        parentIds.forEach((parentId, index) => {
+          addPaths(waiting, parentId, [[id, [index]]]);
+        });
+      } else if (waiters !== undefined) {
+        const [parentId] = parentIds;
+        if (parentIds.length === 1 && parentId !== undefined && !waiting.has(parentId)) {
+          waiting.set(parentId, waiters);
+          continue;
+        }
+        parentIds.forEach((parentId, index) => {
+          addPaths(waiting, parentId, parentIds.length === 1 ? waiters : [...waiters].map(([match, path]) => [match, [...path, index]]));
+        });
+      }
+    }
+  }
+  // In walk order: topological.
+  return [...found].map(([id, parents]) => ({
+    id,
+    parentIds: [...parents].sort(([, path1], [, path2]) => comparePaths(path1, path2)).map(([parentId]) => parentId),
+  }));
+}
+
+/** Commit → the parent indices its path took at the match and at each hidden merge. */
+type Paths = Map<string, readonly number[]>;
+
+/** Keeps each commit's first-parent-most path. */
+function addPaths(waiting: Map<string, Paths>, commit: string, paths: Iterable<readonly [string, readonly number[]]>): void {
+  let at = waiting.get(commit);
+  if (at === undefined) {
+    at = new Map();
+    waiting.set(commit, at);
+  }
+  for (const [match, path] of paths) {
+    const kept = at.get(match);
+    if (kept === undefined || comparePaths(path, kept) < 0) {
+      at.set(match, path);
+    }
+  }
+}
+
+function comparePaths(path1: readonly number[], path2: readonly number[]): number {
+  for (let i = 0; i < Math.min(path1.length, path2.length); i++) {
+    const difference = (path1[i] ?? 0) - (path2[i] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return path1.length - path2.length;
 }

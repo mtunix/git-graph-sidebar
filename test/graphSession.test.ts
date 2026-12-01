@@ -705,6 +705,7 @@ describe('GraphSession', () => {
     ['a search without string text', { type: 'search', id: 1, text: 1, matchCase: false, regex: false }],
     ['a search without a boolean Match Case', { type: 'search', id: 1, text: 'x', matchCase: 'no', regex: false }],
     ['a search without a boolean Regex', { type: 'search', id: 1, text: 'x', matchCase: false, regex: null }],
+    ['a search without a boolean graph', { type: 'search', id: 1, text: 'x', matchCase: false, regex: false, allBranches: false, graph: 'yes' }],
     ['the host-only refresh', { type: 'refresh' }],
     ['the host-only repositoryChanged', { type: 'repositoryChanged' }],
   ])('rejects %s', async (_, message) => {

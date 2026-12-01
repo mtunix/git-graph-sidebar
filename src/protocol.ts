@@ -212,8 +212,10 @@ export interface SearchInput {
 /** Webview → host: replaces the running search; text without terms only cancels it. */
 export interface SearchMessage extends SearchInput {
   readonly type: 'search';
-  /** Echoed in every `searchResults` of this search. */
+  /** Echoed in every `searchResults` and `searchGraph` of this search. */
   readonly id: number;
+  /** Filter mode: once the search ends, lay the matches out as a graph of their own (`searchGraph`). */
+  readonly graph: boolean;
 }
 
 /** Webview → host: Enter / Shift+Enter in Highlight mode; reveals the match of search `id` after or before `from` in
@@ -317,7 +319,7 @@ export interface CommitLinksMessage {
   readonly available: boolean;
 }
 
-/** A Filter-mode search result: a flat row without lanes. */
+/** A search result as the search streams it: a flat row without lanes. */
 export type SearchResultRow = Omit<CommitRow, 'graph'>;
 
 /** Why a search failed: git's or the regular expression engine's own message, or a prefix given twice that git takes once. */
@@ -332,6 +334,13 @@ export interface SearchResultsMessage {
   readonly error?: SearchError;
   /** The search runs over the ref filter's refs, and some ref is outside them. */
   readonly canSearchAllBranches: boolean;
+}
+
+/** Host → webview: a finished search's matches replacing its rows, each linked to its nearest matching ancestors. */
+export interface SearchGraphMessage {
+  readonly type: 'searchGraph';
+  readonly id: number;
+  readonly rows: readonly CommitRow[];
 }
 
 /** Host → webview: the workspace's earlier search queries, newest first; sent on `ready` and on every change. */
@@ -360,6 +369,7 @@ export type HostMessage =
   | ReviewFileMessage
   | CommitLinksMessage
   | SearchResultsMessage
+  | SearchGraphMessage
   | SearchHistoryMessage
   | EmptyStateMessage
   | ShowHoverMessage
@@ -374,6 +384,7 @@ const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   reviewFile: true,
   commitLinks: true,
   searchResults: true,
+  searchGraph: true,
   searchHistory: true,
   emptyState: true,
   showHover: true,
@@ -508,8 +519,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
         return { type: 'jumpToMatch', id: value.id, direction: value.direction, from: value.from };
       }
     }
-    if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && isSearchInput(value)) {
-      return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex, allBranches: value.allBranches };
+    if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && 'graph' in value && typeof value.graph === 'boolean' && isSearchInput(value)) {
+      const { id, text, matchCase, regex, allBranches, graph } = value;
+      return { type: 'search', id, text, matchCase, regex, allBranches, graph };
     }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);
