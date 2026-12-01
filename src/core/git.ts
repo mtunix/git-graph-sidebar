@@ -1,14 +1,18 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
-import type { Readable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 
 interface GitProcess {
-  readonly child: ChildProcessByStdio<null, Readable, Readable>;
+  readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
   /** Resolves once git exits with 0 and its output is consumed; rejects on another exit code or an abort. */
   readonly exit: Promise<void>;
 }
 
-function spawnGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal): GitProcess {
-  const child = spawn(gitPath, [command, ...args], { cwd, signal, stdio: ['ignore', 'pipe', 'pipe'] });
+/** `input` goes to git's stdin. */
+function spawnGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = ''): GitProcess {
+  const child = spawn(gitPath, [command, ...args], { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+  // EPIPE when git exits without reading stdin; the exit code reports that failure.
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(input);
   const stderr: Buffer[] = [];
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
   const exit = new Promise<void>((resolve, reject) => {
@@ -41,7 +45,7 @@ export async function runGitBytes(gitPath: string, cwd: string, command: string,
 
 /** `git <command> <args>` output split at NUL, read on demand; git blocks on the full pipe between reads. */
 export class GitFieldStream {
-  private readonly child: ChildProcessByStdio<null, Readable, Readable>;
+  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
   private readonly fields: string[] = [];
   private partial = '';
   private wanted = 0;
@@ -49,9 +53,9 @@ export class GitFieldStream {
   private failure: Error | undefined;
   private wake: (() => void) | undefined;
 
-  /** Aborting `signal` kills git; pending and later reads reject with an AbortError. */
-  constructor(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal) {
-    const { child, exit } = spawnGit(gitPath, cwd, command, args, signal);
+  /** `input` goes to git's stdin. Aborting `signal` kills git; pending and later reads reject with an AbortError. */
+  constructor(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = '') {
+    const { child, exit } = spawnGit(gitPath, cwd, command, args, signal, input);
     this.child = child;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {

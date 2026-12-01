@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
-import { GraphColor, PROTOCOL_VERSION, type CommitRef, type CommitRow, type HostMessage, type RowGraph } from '../src/protocol';
+import { GraphColor, PROTOCOL_VERSION, type CommitRef, type CommitRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 const nextPage = { type: 'loadNextPage' };
-const { foreground1: F1, foreground2: F2, foreground3: F3 } = GraphColor;
+const { foreground1: F1, foreground2: F2, historyItemRef: R, historyItemRemoteRef: REMOTE, historyItemBaseRef: BASE } = GraphColor;
 
 describe('GraphSession', () => {
   let repo: FixtureRepo;
@@ -16,11 +16,11 @@ describe('GraphSession', () => {
   let messages: HostMessage[];
   let diffs: DiffRequest[];
 
-  function start(pageSize: number): void {
+  function start(pageSize: number, refFilter?: RefFilter): void {
     messages = [];
     diffs = [];
     session = new GraphSession(
-      { repositoryRoot: repo.path, gitPath: 'git', pageSize },
+      { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
       (diff) => {
         diffs.push(diff);
@@ -369,22 +369,22 @@ describe('GraphSession', () => {
       const third = await repo.commit('third');
 
       expect(await graphs()).toEqual([
-        [third, { inputLanes: [], outputLanes: [F1], node: 0, nodeColor: F1, nodeKind: 'node', curves: [{ kind: 'outOfNode', color: F1 }] }],
+        [third, { inputLanes: [], outputLanes: [R], node: 0, nodeColor: R, nodeKind: 'HEAD', curves: [{ kind: 'outOfNode', color: R }] }],
         [
           second,
           {
-            inputLanes: [F1],
-            outputLanes: [F1],
+            inputLanes: [R],
+            outputLanes: [R],
             node: 0,
-            nodeColor: F1,
+            nodeColor: R,
             nodeKind: 'node',
             curves: [
-              { kind: 'intoNode', color: F1 },
-              { kind: 'outOfNode', color: F1 },
+              { kind: 'intoNode', color: R },
+              { kind: 'outOfNode', color: R },
             ],
           },
         ],
-        [first, { inputLanes: [F1], outputLanes: [], node: 0, nodeColor: F1, nodeKind: 'node', curves: [{ kind: 'intoNode', color: F1 }] }],
+        [first, { inputLanes: [R], outputLanes: [], node: 0, nodeColor: R, nodeKind: 'node', curves: [{ kind: 'intoNode', color: R }] }],
       ]);
     });
 
@@ -399,30 +399,30 @@ describe('GraphSession', () => {
       const side = (hash: string): [string, RowGraph] => [
         hash,
         {
-          inputLanes: [F1, F2],
-          outputLanes: [F1, F2],
+          inputLanes: [R, F1],
+          outputLanes: [R, F1],
           node: 1,
-          nodeColor: F2,
+          nodeColor: F1,
           nodeKind: 'node',
           curves: [
-            { kind: 'lane', from: 0, to: 0, color: F1 },
-            { kind: 'intoNode', color: F2 },
-            { kind: 'outOfNode', color: F2 },
+            { kind: 'lane', from: 0, to: 0, color: R },
+            { kind: 'intoNode', color: F1 },
+            { kind: 'outOfNode', color: F1 },
           ],
         },
       ];
       const main = (hash: string): [string, RowGraph] => [
         hash,
         {
-          inputLanes: [F1, F2],
-          outputLanes: [F1, F2],
+          inputLanes: [R, F1],
+          outputLanes: [R, F1],
           node: 0,
-          nodeColor: F1,
+          nodeColor: R,
           nodeKind: 'node',
           curves: [
-            { kind: 'lane', from: 1, to: 1, color: F2 },
-            { kind: 'intoNode', color: F1 },
-            { kind: 'outOfNode', color: F1 },
+            { kind: 'lane', from: 1, to: 1, color: F1 },
+            { kind: 'intoNode', color: R },
+            { kind: 'outOfNode', color: R },
           ],
         },
       ];
@@ -432,13 +432,13 @@ describe('GraphSession', () => {
           merge,
           {
             inputLanes: [],
-            outputLanes: [F1, F2],
+            outputLanes: [R, F1],
             node: 0,
-            nodeColor: F1,
-            nodeKind: 'merge',
+            nodeColor: R,
+            nodeKind: 'HEAD',
             curves: [
-              { kind: 'branch', to: 1, color: F2 },
-              { kind: 'outOfNode', color: F1 },
+              { kind: 'branch', to: 1, color: F1 },
+              { kind: 'outOfNode', color: R },
             ],
           },
         ],
@@ -449,14 +449,14 @@ describe('GraphSession', () => {
         [
           base,
           {
-            inputLanes: [F1, F2],
+            inputLanes: [R, F1],
             outputLanes: [],
             node: 0,
-            nodeColor: F1,
+            nodeColor: R,
             nodeKind: 'node',
             curves: [
-              { kind: 'merge', from: 1, color: F2 },
-              { kind: 'intoNode', color: F1 },
+              { kind: 'merge', from: 1, color: F1 },
+              { kind: 'intoNode', color: R },
             ],
           },
         ],
@@ -481,92 +481,92 @@ describe('GraphSession', () => {
           merge,
           {
             inputLanes: [],
-            outputLanes: [F1, F2, F3],
+            outputLanes: [R, F1, F2],
             node: 0,
-            nodeColor: F1,
-            nodeKind: 'merge',
+            nodeColor: R,
+            nodeKind: 'HEAD',
             curves: [
-              { kind: 'branch', to: 1, color: F2 },
-              { kind: 'branch', to: 2, color: F3 },
-              { kind: 'outOfNode', color: F1 },
+              { kind: 'branch', to: 1, color: F1 },
+              { kind: 'branch', to: 2, color: F2 },
+              { kind: 'outOfNode', color: R },
             ],
           },
         ],
         [
           b1,
           {
-            inputLanes: [F1, F2, F3],
-            outputLanes: [F1, F2, F3],
+            inputLanes: [R, F1, F2],
+            outputLanes: [R, F1, F2],
             node: 2,
-            nodeColor: F3,
-            nodeKind: 'node',
-            curves: [
-              { kind: 'lane', from: 0, to: 0, color: F1 },
-              { kind: 'lane', from: 1, to: 1, color: F2 },
-              { kind: 'intoNode', color: F3 },
-              { kind: 'outOfNode', color: F3 },
-            ],
-          },
-        ],
-        [
-          a1,
-          {
-            inputLanes: [F1, F2, F3],
-            outputLanes: [F1, F2, F3],
-            node: 1,
             nodeColor: F2,
             nodeKind: 'node',
             curves: [
-              { kind: 'lane', from: 0, to: 0, color: F1 },
-              { kind: 'lane', from: 2, to: 2, color: F3 },
+              { kind: 'lane', from: 0, to: 0, color: R },
+              { kind: 'lane', from: 1, to: 1, color: F1 },
               { kind: 'intoNode', color: F2 },
               { kind: 'outOfNode', color: F2 },
             ],
           },
         ],
         [
-          m2,
+          a1,
           {
-            inputLanes: [F1, F2, F3],
-            outputLanes: [F1, F2, F3],
-            node: 0,
+            inputLanes: [R, F1, F2],
+            outputLanes: [R, F1, F2],
+            node: 1,
             nodeColor: F1,
             nodeKind: 'node',
             curves: [
-              { kind: 'lane', from: 1, to: 1, color: F2 },
-              { kind: 'lane', from: 2, to: 2, color: F3 },
+              { kind: 'lane', from: 0, to: 0, color: R },
+              { kind: 'lane', from: 2, to: 2, color: F2 },
               { kind: 'intoNode', color: F1 },
               { kind: 'outOfNode', color: F1 },
+            ],
+          },
+        ],
+        [
+          m2,
+          {
+            inputLanes: [R, F1, F2],
+            outputLanes: [R, F1, F2],
+            node: 0,
+            nodeColor: R,
+            nodeKind: 'node',
+            curves: [
+              { kind: 'lane', from: 1, to: 1, color: F1 },
+              { kind: 'lane', from: 2, to: 2, color: F2 },
+              { kind: 'intoNode', color: R },
+              { kind: 'outOfNode', color: R },
             ],
           },
         ],
         [
           m1,
           {
-            inputLanes: [F1, F2, F3],
-            outputLanes: [F1, F3],
+            inputLanes: [R, F1, F2],
+            outputLanes: [R, F2],
             node: 0,
-            nodeColor: F1,
+            nodeColor: R,
             nodeKind: 'node',
             curves: [
-              { kind: 'merge', from: 1, color: F2 },
-              { kind: 'lane', from: 2, to: 1, color: F3 },
-              { kind: 'intoNode', color: F1 },
-              { kind: 'outOfNode', color: F1 },
+              { kind: 'merge', from: 1, color: F1 },
+              { kind: 'lane', from: 2, to: 1, color: F2 },
+              { kind: 'intoNode', color: R },
+              { kind: 'outOfNode', color: R },
             ],
           },
         ],
         [
           base,
           {
-            inputLanes: [F1, F3],
+            inputLanes: [R, F2],
             outputLanes: [],
             node: 0,
-            nodeColor: F1,
+            nodeColor: R,
             nodeKind: 'node',
             curves: [
-              { kind: 'merge', from: 1, color: F3 },
-              { kind: 'intoNode', color: F1 },
+              { kind: 'merge', from: 1, color: F2 },
+              { kind: 'intoNode', color: R },
             ],
           },
         ],
@@ -575,14 +575,15 @@ describe('GraphSession', () => {
   });
 
   describe('refs', () => {
-    async function refsByHash(): Promise<[string, readonly CommitRef[]][]> {
-      start(200);
+    // All draws every ref, so each takes its lane colour unless it is the current branch, its upstream or base.
+    async function refsByHash(refFilter: RefFilter = 'all'): Promise<[string, readonly CommitRef[]][]> {
+      start(200, refFilter);
       await session.handle(ready);
       const [message] = messages;
       return message?.type === 'rows' ? message.rows.map((row) => [row.hash, row.refs]) : [];
     }
 
-    it('badges local branches, remote-tracking branches and tags on the commits they point at, in their lane colour', async () => {
+    it('badges local branches, remote-tracking branches and tags on the commits they point at, in their colour', async () => {
       const base = await repo.commit('base');
       await repo.tag('v0');
       await repo.branch('topic');
@@ -596,20 +597,20 @@ describe('GraphSession', () => {
       const merge = await repo.merge('merge', 'topic');
 
       expect(await refsByHash()).toEqual([
-        [merge, [{ id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 }]],
+        [merge, [{ id: 'refs/heads/main', name: 'main', kind: 'head', color: R }]],
         [
           t1,
           [
-            { id: 'refs/heads/topic', name: 'topic', kind: 'branch', color: F2 },
-            { id: 'refs/tags/v1', name: 'v1', kind: 'tag', color: F2 },
+            { id: 'refs/heads/topic', name: 'topic', kind: 'branch', color: F1 },
+            { id: 'refs/tags/v1', name: 'v1', kind: 'tag', color: F1 },
           ],
         ],
-        [m1, [{ id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 }]],
-        [base, [{ id: 'refs/tags/v0', name: 'v0', kind: 'tag', color: F1 }]],
+        [m1, [{ id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: REMOTE }]],
+        [base, [{ id: 'refs/tags/v0', name: 'v0', kind: 'tag', color: REMOTE }]],
       ]);
     });
 
-    it('lists branches, then remote branches, then tags, each by name', async () => {
+    it('lists the current branch, then branches, remote branches and tags, each by name', async () => {
       await repo.commit('parent');
       const only = await repo.commit('only');
       await repo.tag('a-tag');
@@ -621,11 +622,11 @@ describe('GraphSession', () => {
       expect((await refsByHash())[0]).toEqual([
         only,
         [
-          { id: 'refs/heads/alpha', name: 'alpha', kind: 'branch', color: F1 },
-          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
-          { id: 'refs/heads/zeta', name: 'zeta', kind: 'branch', color: F1 },
-          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 },
-          { id: 'refs/tags/a-tag', name: 'a-tag', kind: 'tag', color: F1 },
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: R },
+          { id: 'refs/heads/alpha', name: 'alpha', kind: 'branch', color: R },
+          { id: 'refs/heads/zeta', name: 'zeta', kind: 'branch', color: R },
+          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: R },
+          { id: 'refs/tags/a-tag', name: 'a-tag', kind: 'tag', color: R },
         ],
       ]);
     });
@@ -642,9 +643,9 @@ describe('GraphSession', () => {
       expect((await refsByHash())[0]).toEqual([
         only,
         [
-          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
-          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 },
-          { id: 'refs/remotes/team/fork/main', name: 'team/fork/main', kind: 'remote', color: F1 },
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: R },
+          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: BASE },
+          { id: 'refs/remotes/team/fork/main', name: 'team/fork/main', kind: 'remote', color: R },
         ],
       ]);
     });
@@ -657,8 +658,8 @@ describe('GraphSession', () => {
       expect((await refsByHash())[0]).toEqual([
         only,
         [
-          { id: 'refs/heads/fix,1', name: 'fix,1', kind: 'branch', color: F1 },
-          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: R },
+          { id: 'refs/heads/fix,1', name: 'fix,1', kind: 'branch', color: R },
         ],
       ]);
     });
@@ -668,7 +669,7 @@ describe('GraphSession', () => {
       await repo.commit('second');
       await repo.checkout(first);
 
-      expect(await refsByHash()).toEqual([[first, []]]);
+      expect(await refsByHash('auto')).toEqual([[first, []]]);
     });
   });
 });

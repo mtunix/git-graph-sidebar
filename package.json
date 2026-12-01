@@ -59,6 +59,12 @@
     },
     "commands": [
       {
+        "command": "gitGraphSidebar.selectRefFilter",
+        "title": "%command.selectRefFilter%",
+        "category": "%command.category%",
+        "icon": "$(git-branch)"
+      },
+      {
         "command": "gitGraphSidebar.nextChange",
         "title": "%command.nextChange%",
         "category": "%command.category%"
@@ -70,7 +76,18 @@
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "gitGraphSidebar.selectRefFilter",
+          "when": "view == gitGraphSidebar.graph",
+          "group": "navigation"
+        }
+      ],
       "commandPalette": [
+        {
+          "command": "gitGraphSidebar.selectRefFilter",
+          "when": "false"
+        },
         {
           "command": "gitGraphSidebar.nextChange",
           "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"

@@ -4,6 +4,7 @@
   "config.title": "Git Graph Sidebar",
   "config.pageSize.description": "Commits loaded per page as you scroll the graph.",
   "command.category": "Git Graph Sidebar",
+  "command.selectRefFilter": "Ref Filter",
   "command.nextChange": "Next Change",
   "command.previousChange": "Previous Change"
 }

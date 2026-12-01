@@ -1,7 +1,10 @@
 import { posix } from 'node:path';
 import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession } from '../core/graphSession';
+import { normalizeRefFilter } from '../core/refs';
 import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
+import { isRefFilter, type RefFilter, type SetRefFilterMessage } from '../protocol';
+import { pickRefFilter } from './refFilterPicker';
 import type { API, GitExtension, Repository } from './vendor/git';
 
 /** Hosts the webview and pipes its messages to a GraphSession for the built-in Git's selected repository. */
@@ -12,6 +15,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
 
   constructor(
     private readonly extensionUri: vscode.Uri,
+    private readonly workspaceState: vscode.Memento,
     private readonly log: vscode.LogOutputChannel,
   ) {}
 
@@ -25,7 +29,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     view.webview.html = renderHtml(view.webview, dist);
 
-    const session = createSession(view.webview).catch(this.logError);
+    const session = createSession(view.webview, this.workspaceState).catch(this.logError);
     this.session = session;
     view.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(message));
     view.onDidDispose(() => {
@@ -44,19 +48,55 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** Picks the shown repository's ref filter, persists it and redraws the graph. */
+  selectRefFilter(): Promise<void> {
+    return this.pickAndApplyRefFilter().catch(this.logError);
+  }
+
+  private async pickAndApplyRefFilter(): Promise<void> {
+    const session = await this.session;
+    if (session === undefined) {
+      return;
+    }
+    const refs = await session.readRefs();
+    const filter = await pickRefFilter(refs, normalizeRefFilter(refs, session.refFilter));
+    if (filter === undefined) {
+      return;
+    }
+    await this.workspaceState.update(refFilterKey(session.repositoryRoot), filter === 'auto' ? undefined : filter);
+    const message: SetRefFilterMessage = { type: 'setRefFilter', filter };
+    await session.handle(message);
+  }
+
   private readonly logError = (error: unknown): undefined => {
     this.log.error(error instanceof Error ? error : String(error));
   };
 }
 
-async function createSession(webview: vscode.Webview): Promise<GraphSession> {
+async function createSession(webview: vscode.Webview, workspaceState: vscode.Memento): Promise<GraphSession> {
   const git = await gitApi();
   const repository = await selectedRepository(git);
+  const repositoryRoot = repository.rootUri.fsPath;
   return new GraphSession(
-    { repositoryRoot: repository.rootUri.fsPath, gitPath: git.git.path, pageSize: pageSize() },
+    {
+      repositoryRoot,
+      gitPath: git.git.path,
+      pageSize: pageSize(),
+      refFilter: storedRefFilter(workspaceState, refFilterKey(repositoryRoot)),
+    },
     (message) => void webview.postMessage(message),
     openDiff,
   );
+}
+
+function refFilterKey(repositoryRoot: string): string {
+  return `gitGraphSidebar.refFilter:${repositoryRoot}`;
+}
+
+/** Auto is stored as no entry. */
+function storedRefFilter(workspaceState: vscode.Memento, key: string): RefFilter {
+  const stored = workspaceState.get<unknown>(key);
+  return isRefFilter(stored) ? stored : 'auto';
 }
 
 /** The schema's minimum is not enforced on read. */
