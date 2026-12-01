@@ -5,6 +5,7 @@ import {
   type ChangesRow,
   type CommitDetails,
   type CommitRow,
+  type EmptyState,
   type FileChange,
   type FileLayout,
   type HistoryRow,
@@ -28,7 +29,9 @@ import type { VsCodeApi, WebviewState } from './vscodeApi';
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
-  const [commits, setCommits] = useState<readonly HistoryRow[]>([]);
+  // Undefined until the first page: the graph mounts with rows, so it can't ask for a page before `ready`.
+  const [commits, setCommits] = useState<readonly HistoryRow[]>();
+  const [emptyState, setEmptyState] = useState<EmptyState>();
   const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
   const state = useRef<WebviewState>(
@@ -62,13 +65,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'rows':
           setCommits(message.rows);
           setHistoryEnded(false);
+          setEmptyState(undefined);
           break;
         case 'appendRows':
           if (message.rows.length === 0) {
             setHistoryEnded(true);
           } else {
-            setCommits((loaded) => loaded.concat(message.rows));
+            setCommits((loaded) => loaded?.concat(message.rows));
           }
+          break;
+        case 'emptyState':
+          setEmptyState(message);
           break;
         case 'commitFiles':
           setFiles((current) => new Map(current).set(message.hash, message.files));
@@ -121,7 +128,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   // Only loaded commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
-    for (const row of commits) {
+    for (const row of commits ?? []) {
       if ('hash' in row && expanded.has(row.hash) && !requested.current.has(row.hash)) {
         requested.current.add(row.hash);
         vscode.postMessage({ type: 'expandCommit', hash: row.hash });
@@ -177,7 +184,16 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [saveState],
   );
   // VirtualList asks for the next page once per rows identity.
-  const rows = useMemo(() => flattenRows(commits, expanded, files, fileLayout), [commits, expanded, files, fileLayout]);
+  const rows = useMemo(() => flattenRows(commits ?? [], expanded, files, fileLayout), [commits, expanded, files, fileLayout]);
+
+  if (emptyState !== undefined) {
+    return (
+      <div class="empty-state">
+        <p>{strings[emptyState.reason]}</p>
+        {emptyState.reason === 'gitFailed' && <p class="detail">{emptyState.message}</p>}
+      </div>
+    );
+  }
 
   return (
     <div class="app">
@@ -206,7 +222,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           restoreScrollTop={undefined}
           onScroll={() => undefined}
         />
-      ) : (
+      ) : commits === undefined ? undefined : (
         <VirtualList
           key="graph"
           items={rows}

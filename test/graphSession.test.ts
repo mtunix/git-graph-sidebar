@@ -1,4 +1,4 @@
-import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession, type FileView } from '../src/core/graphSession';
@@ -11,6 +11,11 @@ const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 const nextPage = { type: 'loadNextPage' };
 const { foreground1: F1, foreground2: F2, historyItemRef: R, historyItemRemoteRef: REMOTE, historyItemBaseRef: BASE } = GraphColor;
 const GRACE = { name: 'Grace Hopper', email: 'grace@example.com' };
+
+/** Git's error, when `message` is the gitFailed state. */
+function gitFailure(message: HostMessage | undefined): string | undefined {
+  return message?.type === 'emptyState' && message.reason === 'gitFailed' ? message.message : undefined;
+}
 
 describe('GraphSession', () => {
   let repo: FixtureRepo;
@@ -216,11 +221,23 @@ describe('GraphSession', () => {
     expect(messages).toEqual([]);
   });
 
-  it('rejects with the exit code when git fails', async () => {
+  it('answers ready in a repository without commits with the noCommits state', async () => {
     start(200);
 
-    await expect(session.handle(ready)).rejects.toThrow(/^git log exited with code 128: /);
-    expect(messages).toEqual([]);
+    await session.handle(ready);
+
+    expect(messages).toEqual([{ type: 'emptyState', reason: 'noCommits' }]);
+  });
+
+  it("answers ready outside a repository with git's error", async () => {
+    await repo.commit('only');
+    await rm(join(repo.path, '.git'), { recursive: true });
+    start(200);
+
+    await session.handle(ready);
+
+    expect(messages).toHaveLength(1);
+    expect(gitFailure(messages[0])).toMatch(/^git [a-z-]+ exited with code 128: fatal: not a git repository/);
   });
 
   describe('expandCommit', () => {
@@ -1163,6 +1180,30 @@ describe('GraphSession', () => {
         ['rows', ['outgoing main', local]],
         ['rows', ['outgoing main', local]],
       ]);
+    });
+
+    it("posts git's error when the ref check fails", async () => {
+      await repo.commit('only');
+      start(200);
+      await session.handle(ready);
+
+      await rm(join(repo.path, '.git'), { recursive: true });
+      await session.handle(repositoryChanged);
+
+      expect(gitFailure(messages.at(-1))).toMatch(/not a git repository/);
+    });
+
+    it('reloads the history on refresh after git failed', async () => {
+      const only = await repo.commit('only');
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      start(200);
+      await session.handle(ready);
+      await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
+
+      await session.handle(refresh);
+
+      expect(messages.map((message) => message.type)).toEqual(['emptyState', 'rows']);
+      expect(hashes()).toEqual([['rows', [only]]]);
     });
 
     it('reloads on refresh even when no ref moved', async () => {

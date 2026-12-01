@@ -8,6 +8,7 @@
   "config.location.scm": "In the Source Control view.",
   "config.location.activityBar": "In its own Activity Bar container, using the full sidebar height.",
   "command.category": "Git Graph Sidebar",
+  "command.selectRepository": "Repository",
   "command.selectRefFilter": "Ref Filter",
   "command.fetch": "Fetch",
   "command.refresh": "Refresh",

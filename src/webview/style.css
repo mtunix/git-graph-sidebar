@@ -172,6 +172,17 @@ body {
   outline-offset: -1px;
 }
 
+/* The built-in views' welcome content. */
+.empty-state {
+  padding: 0 20px 1em;
+}
+
+.empty-state > .detail {
+  color: var(--vscode-descriptionForeground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The review's file, coloured like Explorer's active file in an unfocused tree. */
 .row.current,
 .row.current:hover {

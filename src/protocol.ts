@@ -283,6 +283,17 @@ export interface ReviewFileMessage {
   readonly file?: { readonly hash: string; readonly path: string };
 }
 
+/** Why the view shows no repository: none is open, or there is no git binary. */
+export type NoRepositoryReason = 'noRepository' | 'gitNotFound';
+
+/** Why the view shows no history: no repository, no commits to draw, or git failed reading them. */
+export type EmptyState =
+  | { readonly reason: NoRepositoryReason | 'noCommits' }
+  | { readonly reason: 'gitFailed'; readonly message: string };
+
+/** Host → webview: replaces the rows until the next `rows`. */
+export type EmptyStateMessage = { readonly type: 'emptyState' } & EmptyState;
+
 /** Host → webview: whether commits have a page on the linked remote's web UI; sent when that changes, `false` until then. */
 export interface CommitLinksMessage {
   readonly type: 'commitLinks';
@@ -312,7 +323,8 @@ export type HostMessage =
   | SettingsMessage
   | ReviewFileMessage
   | CommitLinksMessage
-  | SearchResultsMessage;
+  | SearchResultsMessage
+  | EmptyStateMessage;
 
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
  * menu items whose `when` names its `webviewSection`. */
@@ -354,6 +366,10 @@ export const WEBVIEW_STRING_KEYS = [
   'noResults',
   'oneResult',
   'results',
+  'noRepository',
+  'gitNotFound',
+  'noCommits',
+  'gitFailed',
   'repeatedSearchPrefix',
 ] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;

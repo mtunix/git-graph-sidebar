@@ -270,10 +270,10 @@ export class GraphSession {
         readRefs(this.options.gitPath, this.options.repositoryRoot, history.signal),
       ]);
     } catch (error) {
-      if (history.signal.aborted) {
-        return;
+      if (!history.signal.aborted) {
+        this.postGitFailure(error);
       }
-      throw error;
+      return;
     }
     if (isDeepStrictEqual(shown, current)) {
       return;
@@ -288,6 +288,10 @@ export class GraphSession {
     this.resetHistory();
     this.history = this.openHistory(Math.max(depth, this.options.pageSize));
     await this.loadNextPage();
+  }
+
+  private postGitFailure(error: unknown): void {
+    this.post({ type: 'emptyState', reason: 'gitFailed', message: error instanceof Error ? error.message : String(error) });
   }
 
   /** Cancels loading; the next page starts over from the newest commit. */
@@ -356,7 +360,7 @@ export class GraphSession {
     return { refs, drawn, log, layout, commitUrl: remote === undefined ? undefined : commitUrlFor(remote.fetchUrl) };
   }
 
-  /** Posts the first page as `rows`, later ones as `appendRows`. */
+  /** Posts the first page as `rows`, later ones as `appendRows`; an empty first page or a git failure as `emptyState`. */
   private async readPage(history: History): Promise<void> {
     const { signal } = history;
     let graph: HistoryGraph;
@@ -366,10 +370,10 @@ export class GraphSession {
       const commits = history.posted ? this.options.pageSize : history.firstPage;
       fields = (await graph.log?.read(LOG_FIELDS.length * commits)) ?? [];
     } catch (error) {
-      if (signal.aborted) {
-        return;
+      if (!signal.aborted) {
+        this.postGitFailure(error);
       }
-      throw error;
+      return;
     }
     if (signal.aborted) {
       return;
@@ -398,8 +402,12 @@ export class GraphSession {
       this.commitLinks = commitLinks;
       this.post({ type: 'commitLinks', available: commitLinks });
     }
-    this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
-    history.posted = true;
+    if (history.posted) {
+      this.post({ type: 'appendRows', rows });
+    } else {
+      this.post(rows.length === 0 ? { type: 'emptyState', reason: 'noCommits' } : { type: 'rows', rows });
+      history.posted = true;
+    }
     history.loaded += rows.filter((row) => 'hash' in row).length;
   }
 
@@ -456,9 +464,9 @@ export class GraphSession {
   }
 }
 
-/** What `git log --stdin` reads to walk the history of `drawn`. */
+/** What `git log --stdin` reads to walk the history of `drawn`; an unborn branch has none. */
 function logRevisions(drawn: readonly HistoryRef[]): string[] {
-  return drawn.map((ref) => ref.revision ?? ref.id);
+  return drawn.flatMap((ref) => ref.revision ?? []);
 }
 
 /** Upstream `_getGraphColorMap`: current, upstream and base take their ref colours, other drawn refs their lane's. */

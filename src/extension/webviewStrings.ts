@@ -17,6 +17,10 @@ export function webviewStrings(): WebviewStrings {
     noResults: vscode.l10n.t('No results'),
     oneResult: vscode.l10n.t('1 result'),
     results: vscode.l10n.t('{0} results'),
+    noRepository: vscode.l10n.t('No Git repository is open.'),
+    gitNotFound: vscode.l10n.t("Git not found. Install it or configure it using the 'git.path' setting."),
+    noCommits: vscode.l10n.t('No commits yet.'),
+    gitFailed: vscode.l10n.t('Git failed to read the history:'),
     repeatedSearchPrefix: vscode.l10n.t('Use {0} only once per search'),
   };
 }

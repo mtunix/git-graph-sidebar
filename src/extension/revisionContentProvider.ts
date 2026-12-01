@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { fromRevisionUri, readRevision } from '../core/revision';
-import { gitApi } from './graphViewProvider';
+import { gitApi, whenInitialized } from './repositories';
 import type { API } from './vendor/git';
 
 /** Serves revision URIs read-only; content providers have no write path. */
@@ -30,13 +30,6 @@ export class RevisionContentProvider implements vscode.TextDocumentContentProvid
 
 /** Waits for built-in Git's initial repository scan, so diff tabs restored on startup still resolve. */
 export async function openRepositoryRoots(git: API): Promise<string[]> {
-  if (git.state === 'uninitialized') {
-    await new Promise<void>((resolve) => {
-      const listener = git.onDidChangeState(() => {
-        listener.dispose();
-        resolve();
-      });
-    });
-  }
+  await whenInitialized(git);
   return git.repositories.map((repository) => repository.rootUri.fsPath);
 }

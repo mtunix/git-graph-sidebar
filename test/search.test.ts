@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
@@ -417,13 +417,15 @@ describe('GraphSession search', () => {
   });
 
   it('reports a git failure as the search error and rejects', async () => {
+    await repo.commit('needle');
+    await rm(join(repo.path, '.git'), { recursive: true });
     start();
     const message = searchMessage('needle');
 
-    await expect(session.handle(message)).rejects.toThrow(/^git log exited with code 128: /);
+    await expect(session.handle(message)).rejects.toThrow(/^git [a-z-]+ exited with code 128: /);
     const last = resultsOf(message.id).at(-1);
     expect(last).toMatchObject({ rows: [], done: true });
-    expect(errorMessage(last)).toMatch(/^git log exited with code 128: /);
+    expect(errorMessage(last)).toMatch(/^git [a-z-]+ exited with code 128: /);
   });
 
   it('drops a search cancelled by dispose', async () => {

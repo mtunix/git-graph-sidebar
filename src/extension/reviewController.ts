@@ -14,7 +14,8 @@ import {
   type ReviewStep,
 } from '../core/reviewNavigator';
 import type { FileChange } from '../protocol';
-import { gitApi, openDiff } from './graphViewProvider';
+import { openDiff } from './graphViewProvider';
+import { gitApi } from './repositories';
 import { openRepositoryRoots } from './revisionContentProvider';
 
 const HINT_MS = 3000;

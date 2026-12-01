@@ -1,4 +1,5 @@
 import { WEBVIEW_STRING_KEYS, type WebviewStrings } from '../protocol';
+import { readDataBlock } from './dataBlock';
 import { relativeTime } from './format';
 
 /** VS Code's display language, which the host sets as the page's `lang`; undefined falls back to the runtime's. */
@@ -23,7 +24,7 @@ function isWebviewStrings(value: unknown): value is WebviewStrings {
 }
 
 function readStrings(): WebviewStrings {
-  const value: unknown = JSON.parse(document.getElementById('strings')?.textContent ?? 'null');
+  const value = readDataBlock('strings');
   if (!isWebviewStrings(value)) {
     throw new Error('The webview HTML carries no complete #strings data block.');
   }
