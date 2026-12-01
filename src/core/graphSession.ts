@@ -19,7 +19,7 @@ import {
 import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
-import { GitFieldStream } from './git';
+import { epochMilliseconds, GitFieldStream } from './git';
 import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
@@ -383,9 +383,8 @@ export class GraphSession {
         refsAt.set(ref.revision, [ref]);
       }
     }
-    const draws = (ref: HistoryRef | undefined): boolean => drawn.some((d) => d.id === ref?.id);
-    const addIncomingChanges = draws(refs.upstream);
-    const addOutgoingChanges = draws(refs.current);
+    const addIncomingChanges = draws(drawn, refs.upstream);
+    const addOutgoingChanges = draws(drawn, refs.current);
     const layout = new LaneLayout({
       colorMap: graphColorMap(refs, drawn),
       currentHistoryItemRef: refs.current,
@@ -543,7 +542,7 @@ export class GraphSession {
     try {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
       const drawn = selectRefs(refs, this.filter);
-      const undrawn = refs.all.filter((ref) => !drawn.some((d) => d.id === ref.id));
+      const undrawn = refs.all.filter((ref) => !draws(drawn, ref));
       canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
       const colorRefs = resultRefColorer(refs, drawn);
       this.host.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
@@ -594,6 +593,10 @@ function nearestMatch(
     }
   }
   return nearest;
+}
+
+function draws(drawn: readonly HistoryRef[], ref: HistoryRef | undefined): boolean {
+  return drawn.some((d) => d.id === ref?.id);
 }
 
 /** Upstream `_getGraphColorMap`: current, upstream and base take their ref colours, other drawn refs their lane's. */
@@ -653,7 +656,7 @@ function parseCommits(fields: readonly string[]): Commit[] {
       subject: fields[i + 2] ?? '',
       references: parseDecorations(fields[i + 3] ?? ''),
       author: fields[i + 4] ?? '',
-      authorDate: Number(fields[i + 5]) * 1000,
+      authorDate: epochMilliseconds(fields[i + 5]),
     });
   }
   return commits;

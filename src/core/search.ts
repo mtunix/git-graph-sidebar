@@ -1,6 +1,6 @@
 import type { SearchResultRow } from '../protocol';
 import { parseDecorations } from './decorations';
-import { GitFieldStream } from './git';
+import { epochMilliseconds, GitFieldStream } from './git';
 import type { CompiledSearch, SearchCommit } from './searchQuery';
 
 export interface SearchRunOptions {
@@ -59,6 +59,6 @@ function readRecord([hash = '', subject = '', body = '', author = '', committer 
 } {
   return {
     commit: { hash, subject, body: body.trimEnd(), author, committer },
-    row: { hash, subject, refs: parseDecorations(refs), author: authorName, authorDate: Number(authorTime) * 1000 },
+    row: { hash, subject, refs: parseDecorations(refs), author: authorName, authorDate: epochMilliseconds(authorTime) },
   };
 }

@@ -17,6 +17,11 @@ export class GitError extends Error {
   }
 }
 
+/** A `%at` or `%ct` timestamp, in epoch seconds, as epoch milliseconds. */
+export function epochMilliseconds(seconds: string | undefined): number {
+  return Number(seconds) * 1000;
+}
+
 /** `input` goes to git's stdin. */
 function spawnGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = ''): GitProcess {
   const child = spawn(gitPath, [command, ...args], { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
