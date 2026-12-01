@@ -147,6 +147,11 @@
         "category": "%command.category%"
       },
       {
+        "command": "gitGraphSidebar.openCommitOnRemote",
+        "title": "%command.openCommitOnRemote%",
+        "category": "%command.category%"
+      },
+      {
         "command": "gitGraphSidebar.openFileAtRevision",
         "title": "%command.openFileAtRevision%",
         "category": "%command.category%"
@@ -245,6 +250,10 @@
           "when": "false"
         },
         {
+          "command": "gitGraphSidebar.openCommitOnRemote",
+          "when": "false"
+        },
+        {
           "command": "gitGraphSidebar.openFileAtRevision",
           "when": "false"
         },
@@ -262,6 +271,11 @@
         }
       ],
       "webview/context": [
+        {
+          "command": "gitGraphSidebar.openCommitOnRemote",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit && openOnRemote",
+          "group": "navigation@1"
+        },
         {
           "command": "gitGraphSidebar.copyCommitHash",
           "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",

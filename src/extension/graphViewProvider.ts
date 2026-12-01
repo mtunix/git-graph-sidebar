@@ -221,6 +221,9 @@ function createSession(git: API, repository: Repository, webview: vscode.Webview
     },
     (start) => review.start(start),
     showFile,
+    async (url) => {
+      await vscode.env.openExternal(vscode.Uri.parse(url, true));
+    },
   );
   session.showReviewPosition(review.position);
   return session;

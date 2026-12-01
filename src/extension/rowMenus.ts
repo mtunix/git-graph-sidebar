@@ -6,6 +6,7 @@ import type { GraphViewProvider } from './graphViewProvider';
 const COMMIT_COMMANDS: Readonly<Record<string, (hash: string) => WebviewMessage>> = {
   'gitGraphSidebar.copyCommitHash': (hash) => ({ type: 'copyHash', hash }),
   'gitGraphSidebar.copyCommitMessage': (hash) => ({ type: 'copyMessage', hash }),
+  'gitGraphSidebar.openCommitOnRemote': (hash) => ({ type: 'openCommitOnRemote', hash }),
 };
 const FILE_COMMANDS: Readonly<Record<string, (hash: string, path: string) => WebviewMessage>> = {
   'gitGraphSidebar.openFileAtRevision': (hash, path) => ({ type: 'openFile', hash, path, at: 'revision' }),
