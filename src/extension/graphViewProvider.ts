@@ -101,7 +101,7 @@ function renderHtml(webview: vscode.Webview, dist: vscode.Uri): string {
 <html lang="${vscode.env.language}">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${webview.cspSource}; style-src ${webview.cspSource};">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${webview.cspSource}; style-src ${webview.cspSource}; font-src ${webview.cspSource};">
 <link rel="stylesheet" href="${style}">
 </head>
 <body><script src="${script}"></script></body>

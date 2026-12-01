@@ -16,7 +16,7 @@ const SWIMLANE_CURVE_RADIUS = 5;
 const CIRCLE_RADIUS = 4;
 const CIRCLE_STROKE_WIDTH = 2;
 
-const COLOR_VARIABLES: Record<GraphColor, string> = {
+export const COLOR_VARIABLES: Record<GraphColor, string> = {
   [GraphColor.foreground1]: 'var(--vscode-scmGraph-foreground1)',
   [GraphColor.foreground2]: 'var(--vscode-scmGraph-foreground2)',
   [GraphColor.foreground3]: 'var(--vscode-scmGraph-foreground3)',

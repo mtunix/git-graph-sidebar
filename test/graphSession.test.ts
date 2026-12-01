@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
-import { GraphColor, PROTOCOL_VERSION, type CommitRow, type HostMessage, type RowGraph } from '../src/protocol';
+import { GraphColor, PROTOCOL_VERSION, type CommitRef, type CommitRow, type HostMessage, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
@@ -571,6 +571,104 @@ describe('GraphSession', () => {
           },
         ],
       ]);
+    });
+  });
+
+  describe('refs', () => {
+    async function refsByHash(): Promise<[string, readonly CommitRef[]][]> {
+      start(200);
+      await session.handle(ready);
+      const [message] = messages;
+      return message?.type === 'rows' ? message.rows.map((row) => [row.hash, row.refs]) : [];
+    }
+
+    it('badges local branches, remote-tracking branches and tags on the commits they point at, in their lane colour', async () => {
+      const base = await repo.commit('base');
+      await repo.tag('v0');
+      await repo.branch('topic');
+      await repo.checkout('topic');
+      const t1 = await repo.commit('t1');
+      await repo.tag('v1', { message: 'annotated' });
+      await repo.checkout('main');
+      const m1 = await repo.commit('m1');
+      await repo.addRemote('origin');
+      await repo.push('origin', 'main', { setUpstream: true });
+      const merge = await repo.merge('merge', 'topic');
+
+      expect(await refsByHash()).toEqual([
+        [merge, [{ id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 }]],
+        [
+          t1,
+          [
+            { id: 'refs/heads/topic', name: 'topic', kind: 'branch', color: F2 },
+            { id: 'refs/tags/v1', name: 'v1', kind: 'tag', color: F2 },
+          ],
+        ],
+        [m1, [{ id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 }]],
+        [base, [{ id: 'refs/tags/v0', name: 'v0', kind: 'tag', color: F1 }]],
+      ]);
+    });
+
+    it('lists branches, then remote branches, then tags, each by name', async () => {
+      await repo.commit('parent');
+      const only = await repo.commit('only');
+      await repo.tag('a-tag');
+      await repo.addRemote('origin');
+      await repo.push('origin', 'main');
+      await repo.branch('zeta');
+      await repo.branch('alpha');
+
+      expect((await refsByHash())[0]).toEqual([
+        only,
+        [
+          { id: 'refs/heads/alpha', name: 'alpha', kind: 'branch', color: F1 },
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
+          { id: 'refs/heads/zeta', name: 'zeta', kind: 'branch', color: F1 },
+          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 },
+          { id: 'refs/tags/a-tag', name: 'a-tag', kind: 'tag', color: F1 },
+        ],
+      ]);
+    });
+
+    it('badges no remote HEAD, also of a remote whose name has a slash', async () => {
+      await repo.commit('parent');
+      const only = await repo.commit('only');
+      for (const remote of ['origin', 'team/fork']) {
+        await repo.addRemote(remote);
+        await repo.push(remote, 'main');
+        await repo.git('remote', 'set-head', remote, 'main');
+      }
+
+      expect((await refsByHash())[0]).toEqual([
+        only,
+        [
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
+          { id: 'refs/remotes/origin/main', name: 'origin/main', kind: 'remote', color: F1 },
+          { id: 'refs/remotes/team/fork/main', name: 'team/fork/main', kind: 'remote', color: F1 },
+        ],
+      ]);
+    });
+
+    it('keeps a comma inside a ref name', async () => {
+      await repo.commit('parent');
+      const only = await repo.commit('only');
+      await repo.branch('fix,1');
+
+      expect((await refsByHash())[0]).toEqual([
+        only,
+        [
+          { id: 'refs/heads/fix,1', name: 'fix,1', kind: 'branch', color: F1 },
+          { id: 'refs/heads/main', name: 'main', kind: 'head', color: F1 },
+        ],
+      ]);
+    });
+
+    it('badges no checked-out branch on a detached HEAD', async () => {
+      const first = await repo.commit('first');
+      await repo.commit('second');
+      await repo.checkout(first);
+
+      expect(await refsByHash()).toEqual([[first, []]]);
     });
   });
 });

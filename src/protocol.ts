@@ -5,6 +5,20 @@ export interface CommitRow {
   readonly hash: string;
   readonly subject: string;
   readonly graph: RowGraph;
+  /** In badge order. */
+  readonly refs: readonly CommitRef[];
+}
+
+/** A branch or tag pointing at a commit. */
+export interface CommitRef {
+  /** Full ref name, e.g. `refs/remotes/origin/main`. */
+  readonly id: string;
+  /** As badges show it: `main`, `origin/main`, `v1`. */
+  readonly name: string;
+  /** `head`: the checked-out local branch. */
+  readonly kind: 'head' | 'branch' | 'remote' | 'tag';
+  /** Absent: uncoloured; rows badge only coloured refs. */
+  readonly color?: GraphColor;
 }
 
 /** The built-in graph's lane palette, then its ref colours; the webview maps each to its `scmGraph.*` theme colour. */
