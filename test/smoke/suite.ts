@@ -364,6 +364,30 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// A pointer resting on a commit row opens its card; pressing the row before the delay opens none.
+async function aPressOnARowOpensNoHoverCard(repo: FixtureRepo): Promise<void> {
+  await repo.commit('hover me');
+  await vscode.commands.executeCommand('workbench.view.explorer');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'hover me')?.parentElement";
+  await viewReaches(`${row} !== undefined`, 'commit not listed');
+  const mouse = (type: string): Promise<unknown> =>
+    evaluateInView(`${row}.dispatchEvent(new MouseEvent('${type}', { bubbles: ${String(type !== 'mouseenter' && type !== 'mouseleave')} }))`);
+
+  await mouse('mouseenter');
+  await viewReaches("view.querySelector('.hover') !== null", 'resting pointer opened no hover card');
+  await mouse('mouseleave');
+  await viewReaches("view.querySelector('.hover') === null", 'hover card stayed after the pointer left');
+
+  await mouse('mouseenter');
+  await mouse('mousedown');
+  await mouse('click');
+  await sleep(1000);
+  assert.equal(await evaluateInView("view.querySelector('.hover') === null"), true, 'pressed row opened a hover card');
+  await mouse('click'); // Collapses the row again.
+  await mouse('mouseleave');
+}
+
 // Real key presses; the tree keeps DOM focus while its focused row leaves the rendered window.
 async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
   try {
@@ -602,6 +626,7 @@ export async function run(): Promise<void> {
     await f7InTheSidebarStartsTheReview(viewRepo);
     await theTitleToggleNestsFilesUnderFolders(viewRepo);
     await rowMenusActOnTheirRow(viewRepo);
+    await aPressOnARowOpensNoHoverCard(viewRepo);
     await keysWalkTheTree(viewRepo);
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
