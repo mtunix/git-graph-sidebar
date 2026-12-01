@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
+import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
 import { GraphColor, PROTOCOL_VERSION, type CommitRef, type CommitRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
@@ -17,11 +18,13 @@ describe('GraphSession', () => {
   let messages: HostMessage[];
   let diffs: DiffRequest[];
   let copied: string[];
+  let reviews: ReviewStart[];
 
   function start(pageSize: number, refFilter?: RefFilter): void {
     messages = [];
     diffs = [];
     copied = [];
+    reviews = [];
     session = new GraphSession(
       { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
@@ -31,6 +34,10 @@ describe('GraphSession', () => {
       },
       (text) => {
         copied.push(text);
+        return Promise.resolve();
+      },
+      (review) => {
+        reviews.push(review);
         return Promise.resolve();
       },
     );
@@ -427,6 +434,76 @@ describe('GraphSession', () => {
     });
   });
 
+  describe('startReview', () => {
+    it("starts the review at the focused file, among the commit's files in sidebar order", async () => {
+      const parent = await repo.commit('base', { files: { 'a.txt': 'a\n', 'b.txt': 'b\n' } });
+      const hash = await repo.commit('change', { files: { 'a.txt': 'A\n', 'b.txt': 'B\n' } });
+      start(200);
+
+      await session.handle({ type: 'startReview', hash, path: 'b.txt' });
+
+      expect(reviews).toEqual([
+        {
+          repositoryRoot: repo.path,
+          commit: hash,
+          parent,
+          files: [expect.objectContaining({ path: 'a.txt' }), expect.objectContaining({ path: 'b.txt' })],
+          index: 1,
+        },
+      ]);
+    });
+
+    it('starts the review at the first file from a focused commit', async () => {
+      await repo.commit('base', { files: { 'a.txt': 'a\n', 'b.txt': 'b\n' } });
+      const hash = await repo.commit('change', { files: { 'a.txt': 'A\n', 'b.txt': 'B\n' } });
+      start(200);
+
+      await session.handle({ type: 'startReview', hash });
+
+      expect(reviews).toEqual([expect.objectContaining({ commit: hash, index: 0 })]);
+    });
+
+    it('starts nothing for a file the commit did not change', async () => {
+      const hash = await repo.commit('change', { files: { 'a.txt': 'a\n' } });
+      start(200);
+
+      await session.handle({ type: 'startReview', hash, path: 'untouched.txt' });
+
+      expect(reviews).toEqual([]);
+    });
+  });
+
+  describe('review position', () => {
+    const position = (repositoryRoot: string): ReviewPosition => ({ repositoryRoot, commit: 'c'.repeat(40), path: 'a.txt' });
+
+    beforeEach(() => {
+      start(200);
+    });
+
+    it('shows the review file of its repository', () => {
+      session.showReviewPosition(position(repo.path));
+
+      expect(messages).toEqual([{ type: 'reviewFile', file: { hash: 'c'.repeat(40), path: 'a.txt' } }]);
+    });
+
+    it('shows no review file for a review in another repository', () => {
+      session.showReviewPosition(position(repo.path));
+      session.showReviewPosition(position('/elsewhere'));
+
+      expect(messages.at(-1)).toEqual({ type: 'reviewFile' });
+    });
+
+    it('shows the review file again to a webview that mounts again', async () => {
+      await repo.commit('only');
+      session.showReviewPosition(position(repo.path));
+      messages.length = 0;
+
+      await session.handle(ready);
+
+      expect(messages.filter((message) => message.type === 'reviewFile')).toEqual([{ type: 'reviewFile', file: { hash: 'c'.repeat(40), path: 'a.txt' } }]);
+    });
+  });
+
   it.each([
     ['a ready from another protocol version', { type: 'ready', protocolVersion: PROTOCOL_VERSION + 1 }],
     ['an unknown message type', { type: 'unknown', protocolVersion: PROTOCOL_VERSION }],
@@ -436,6 +513,8 @@ describe('GraphSession', () => {
     ['an openDiff whose preview is not a boolean', { type: 'openDiff', hash: '0'.repeat(40), path: 'a.txt', preview: 'yes' }],
     ['a loadCommitDetails whose hash is not an object name', { type: 'loadCommitDetails', hash: '--output=/tmp/x' }],
     ['a copyHash whose hash is not an object name', { type: 'copyHash', hash: 'HEAD' }],
+    ['a startReview whose hash is not an object name', { type: 'startReview', hash: 'HEAD' }],
+    ['a startReview whose path is not a string', { type: 'startReview', hash: '0'.repeat(40), path: 1 }],
   ])('rejects %s', async (_, message) => {
     await repo.commit('only');
     start(200);

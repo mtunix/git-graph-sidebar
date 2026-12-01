@@ -139,6 +139,13 @@ export interface CopyHashMessage {
   readonly hash: string;
 }
 
+/** Webview → host: F7 on a row; review the commit from `path`, or from its first file. */
+export interface StartReviewMessage {
+  readonly type: 'startReview';
+  readonly hash: string;
+  readonly path?: string;
+}
+
 export type WebviewMessage =
   | ReadyMessage
   | LoadNextPageMessage
@@ -146,7 +153,8 @@ export type WebviewMessage =
   | OpenDiffMessage
   | SetRefFilterMessage
   | LoadCommitDetailsMessage
-  | CopyHashMessage;
+  | CopyHashMessage
+  | StartReviewMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -180,7 +188,13 @@ export interface SettingsMessage {
   readonly showAuthorAndDate: boolean;
 }
 
-export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage;
+/** Host → webview: the file the review shows; absent when no review is open in this repository. */
+export interface ReviewFileMessage {
+  readonly type: 'reviewFile';
+  readonly file?: { readonly hash: string; readonly path: string };
+}
+
+export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage;
 
 /** UI strings the host localises with `vscode.l10n` and embeds in the webview's HTML; `{0}`… are filled in the webview. */
 export const WEBVIEW_STRING_KEYS = ['copyHash', 'committer', 'oneFileChanged', 'filesChanged'] as const;
@@ -221,6 +235,14 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     }
     if (value.type === 'setRefFilter' && 'filter' in value && isRefFilter(value.filter)) {
       return { type: 'setRefFilter', filter: value.filter };
+    }
+    if (value.type === 'startReview' && 'hash' in value && isObjectName(value.hash)) {
+      if (!('path' in value)) {
+        return { type: 'startReview', hash: value.hash };
+      }
+      if (typeof value.path === 'string') {
+        return { type: 'startReview', hash: value.hash, path: value.path };
+      }
     }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);

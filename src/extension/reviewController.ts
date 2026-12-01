@@ -2,29 +2,47 @@ import * as vscode from 'vscode';
 import { readChangeLines } from '../core/changeLines';
 import { readCommitFiles } from '../core/commitFiles';
 import { fromRevisionUri, REVISION_SCHEME, shortHash, toDiffRequest, toRevisionUri } from '../core/revision';
-import { openAt, step, type FileEnd, type Hint, type ReviewCommand, type ReviewState, type ReviewStep } from '../core/reviewNavigator';
+import {
+  openAt,
+  step,
+  type FileEnd,
+  type Hint,
+  type ReviewCommand,
+  type ReviewPosition,
+  type ReviewStart,
+  type ReviewState,
+  type ReviewStep,
+} from '../core/reviewNavigator';
 import type { FileChange } from '../protocol';
 import { gitApi, openDiff } from './graphViewProvider';
 import { openRepositoryRoots } from './revisionContentProvider';
 
 const HINT_MS = 3000;
 
-/** The commit and file of the last Next/Previous Change. */
-export interface ReviewPosition {
-  readonly repositoryRoot: string;
-  readonly commit: string;
-  readonly path: string;
-}
-
-interface Review {
+interface ReviewedCommit {
   readonly repositoryRoot: string;
   readonly gitPath: string;
   readonly commit: string;
   readonly parent: string | undefined;
   readonly files: readonly FileChange[];
+}
+
+interface Review extends ReviewedCommit {
   /** The diff's modified side, as `Uri.toString()`. */
   readonly uri: string;
   readonly state: ReviewState;
+}
+
+/** The selection event of a cursor move of ours; `uri` is the document's `Uri.toString()`. */
+interface Echo {
+  readonly uri: string;
+  readonly line: number;
+}
+
+/** The file of one of this extension's diffs, and that diff's modified side as `Uri.toString()`. */
+interface ShownFile {
+  readonly uri: string;
+  readonly position: ReviewPosition;
 }
 
 /** Next/Previous Change in this extension's diffs: drives the review navigator from the active diff editor. */
@@ -37,8 +55,17 @@ export class ReviewController implements vscode.Disposable {
   private readonly decoration = vscode.window.createTextEditorDecorationType({
     after: { color: new vscode.ThemeColor('editorGhostText.foreground'), fontStyle: 'italic', margin: '0 0 0 3ch' },
   });
+  /** The selection event `moveCursor` still owes; it arrives late, possibly after the next command armed a hint. */
+  private echo: Echo | undefined;
   private readonly selectionListener = vscode.window.onDidChangeTextEditorSelection(({ textEditor, selections }) => {
     const line = (selections[0]?.active.line ?? 0) + 1;
+    const echo = this.echo;
+    if (echo?.uri === textEditor.document.uri.toString()) {
+      this.echo = undefined;
+      if (echo.line === line) {
+        return;
+      }
+    }
     void this.enqueue(async () => {
       const review = this.review;
       if (review?.uri === textEditor.document.uri.toString()) {
@@ -47,13 +74,32 @@ export class ReviewController implements vscode.Disposable {
     });
   });
 
+  private shown: ShownFile | undefined = shownFile(undefined);
+  private readonly positionEmitter = new vscode.EventEmitter<ReviewPosition | undefined>();
+  readonly onDidChangePosition = this.positionEmitter.event;
+  private readonly tabListeners = [
+    vscode.window.tabGroups.onDidChangeTabs(() => {
+      this.updatePosition();
+    }),
+    vscode.window.tabGroups.onDidChangeTabGroups(() => {
+      this.updatePosition();
+    }),
+  ];
+
   constructor(private readonly log: vscode.LogOutputChannel) {}
 
+  /** The file of the active diff of this extension, or of the last one while its tab stays open. */
   get position(): ReviewPosition | undefined {
-    const file = this.review?.files[this.review.state.index];
-    return this.review === undefined || file === undefined
-      ? undefined
-      : { repositoryRoot: this.review.repositoryRoot, commit: this.review.commit, path: file.path };
+    return this.shown?.position;
+  }
+
+  /** Opens file `index` at its first change; F7 in the sidebar. */
+  start({ repositoryRoot, commit, parent, files, index }: ReviewStart): Promise<void> {
+    return this.enqueue(async () => {
+      const gitPath = (await gitApi()).git.path;
+      this.clearHint();
+      await this.openFile({ repositoryRoot, gitPath, commit, parent, files }, index, 'first');
+    });
   }
 
   next(): Promise<void> {
@@ -69,6 +115,18 @@ export class ReviewController implements vscode.Disposable {
     this.clearHint();
     this.decoration.dispose();
     this.selectionListener.dispose();
+    this.positionEmitter.dispose();
+    for (const listener of this.tabListeners) {
+      listener.dispose();
+    }
+  }
+
+  private updatePosition(): void {
+    const shown = shownFile(this.shown);
+    if (shown?.uri !== this.shown?.uri) {
+      this.shown = shown;
+      this.positionEmitter.fire(shown?.position);
+    }
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -143,7 +201,7 @@ export class ReviewController implements vscode.Disposable {
         return;
       case 'moveCursor':
         this.clearHint();
-        moveCursor(editor, effect.line);
+        this.echo = moveCursor(editor, effect.line);
         return;
       case 'openFile':
         this.clearHint();
@@ -152,18 +210,18 @@ export class ReviewController implements vscode.Disposable {
     }
   }
 
-  private async openFile(review: Review, index: number, at: FileEnd): Promise<void> {
+  private async openFile(review: ReviewedCommit, index: number, at: FileEnd): Promise<void> {
     const file = review.files[index];
     if (file === undefined) {
       return;
     }
-    const { gitPath, repositoryRoot, commit, parent } = review;
+    const { gitPath, repositoryRoot, commit, parent, files } = review;
     const changes = await readChangeLines(gitPath, repositoryRoot, commit, parent, file, this.abort.signal);
-    const { state } = openAt(review.state.paths, index, changes, at);
+    const { state } = openAt(files.map((f) => f.path), index, changes, at);
     const diff = toDiffRequest(repositoryRoot, commit, parent, file, true);
     this.review = { ...review, uri: vscode.Uri.from(toRevisionUri(diff.right)).toString(), state };
     const position = new vscode.Position(state.cursorLine - 1, 0);
-    await openDiff(diff, new vscode.Range(position, position));
+    await openDiff(diff, { selection: new vscode.Range(position, position) });
   }
 
   private showHint(editor: vscode.TextEditor, line: number, hint: Hint): void {
@@ -192,6 +250,22 @@ export class ReviewController implements vscode.Disposable {
   }
 }
 
+/** The active tab's file when it is one of this extension's diffs; else `previous` while its tab stays open. */
+function shownFile(previous: ShownFile | undefined): ShownFile | undefined {
+  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  if (input instanceof vscode.TabInputTextDiff) {
+    const file = fromRevisionUri(input.modified);
+    const commit = file?.revision ?? file?.commit;
+    if (file !== undefined && commit !== undefined) {
+      return { uri: input.modified.toString(), position: { repositoryRoot: file.repositoryRoot, commit, path: file.path } };
+    }
+  }
+  const open = vscode.window.tabGroups.all.some((group) =>
+    group.tabs.some((tab) => tab.input instanceof vscode.TabInputTextDiff && tab.input.modified.toString() === previous?.uri),
+  );
+  return open ? previous : undefined;
+}
+
 /** The modified side of the active tab when it is one of this extension's diffs. */
 function activeDiffEditor(): vscode.TextEditor | undefined {
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
@@ -202,10 +276,14 @@ function activeDiffEditor(): vscode.TextEditor | undefined {
   return vscode.window.visibleTextEditors.find((editor) => editor.document.uri.toString() === uri);
 }
 
-function moveCursor(editor: vscode.TextEditor, line: number): void {
+/** Returns the selection event the move owes, if the selection changes. */
+function moveCursor(editor: vscode.TextEditor, line: number): Echo | undefined {
   const position = editor.document.validatePosition(new vscode.Position(line - 1, 0));
-  editor.selection = new vscode.Selection(position, position);
+  const selection = new vscode.Selection(position, position);
+  const echo = editor.selection.isEqual(selection) ? undefined : { uri: editor.document.uri.toString(), line: position.line + 1 };
+  editor.selection = selection;
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  return echo;
 }
 
 function hintText(hint: Hint, commit: string): string {

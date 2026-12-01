@@ -7,8 +7,8 @@ import { RevisionContentProvider } from './revisionContentProvider';
 /** Returns the provider so smoke tests can observe the view. */
 export function activate(context: vscode.ExtensionContext): GraphViewProvider {
   const log = vscode.window.createOutputChannel(vscode.l10n.t('Git Graph Sidebar'), { log: true });
-  const provider = new GraphViewProvider(context.extensionUri, context.workspaceState, log);
   const review = new ReviewController(log);
+  const provider = new GraphViewProvider(context.extensionUri, context.workspaceState, log, review);
   context.subscriptions.push(
     log,
     ...GraphViewProvider.viewIds.map((id) => vscode.window.registerWebviewViewProvider(id, provider)),

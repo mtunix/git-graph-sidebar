@@ -1,3 +1,22 @@
+import type { FileChange } from '../protocol';
+
+/** The file of a commit a review shows. */
+export interface ReviewPosition {
+  readonly repositoryRoot: string;
+  readonly commit: string;
+  readonly path: string;
+}
+
+/** A review to open at file `index` of `files`, at its first change. */
+export interface ReviewStart {
+  readonly repositoryRoot: string;
+  readonly commit: string;
+  readonly parent: string | undefined;
+  /** In sidebar order. */
+  readonly files: readonly FileChange[];
+  readonly index: number;
+}
+
 /** On screen until the next effect other than `none`; an end- or start-of-file hint arms the next press its way. */
 export type Hint =
   | { readonly kind: 'endOfFile'; readonly nextPath: string }
@@ -55,6 +74,12 @@ export function step(state: ReviewState, command: ReviewCommand): ReviewStep {
 export function openAt(paths: readonly string[], index: number, changes: readonly number[], at: FileEnd): ReviewStep {
   const line = (at === 'first' ? changes[0] : changes.at(-1)) ?? 1;
   return { state: { paths, index, changes, cursorLine: line, hint: undefined }, effect: { type: 'moveCursor', line } };
+}
+
+/** F7 in the sidebar: the focused file of `paths`, or the first file when the commit itself is focused. */
+export function start(paths: readonly string[], focusedPath: string | undefined): ReviewEffect {
+  const index = focusedPath === undefined ? 0 : paths.indexOf(focusedPath);
+  return index < 0 || index >= paths.length ? { type: 'none' } : { type: 'openFile', index, at: 'first' };
 }
 
 function stepNext(state: ReviewState): ReviewStep {

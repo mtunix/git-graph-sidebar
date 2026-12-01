@@ -5,6 +5,7 @@ import {
   type CommitRow,
   type HostMessage,
   type RefFilter,
+  type ReviewFileMessage,
   type WebviewMessage,
 } from '../protocol';
 import { readCommitDetails } from './commitDetails';
@@ -14,6 +15,7 @@ import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { toDiffRequest, type DiffRequest } from './revision';
+import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -49,19 +51,21 @@ interface HistoryGraph {
 const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
 
 /** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`,
- * writes the clipboard through `copy`. */
+ * writes the clipboard through `copy`, starts reviews through `startReview`. */
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
   private filter: RefFilter;
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
+  private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
 
   constructor(
     private readonly options: GraphSessionOptions,
     private readonly post: (message: HostMessage) => void,
     private readonly openDiff: (diff: DiffRequest) => Promise<void>,
     private readonly copy: (text: string) => Promise<void>,
+    private readonly startReview: (review: ReviewStart) => Promise<void>,
   ) {
     this.filter = options.refFilter ?? 'auto';
   }
@@ -92,6 +96,15 @@ export class GraphSession {
     }
   }
 
+  /** Where the review is, in whichever repository; the view marks the file when the review is in this one. */
+  showReviewPosition(position: ReviewPosition | undefined): void {
+    this.reviewFile =
+      position?.repositoryRoot === this.options.repositoryRoot
+        ? { type: 'reviewFile', file: { hash: position.commit, path: position.path } }
+        : { type: 'reviewFile' };
+    this.post(this.reviewFile);
+  }
+
   /** Kills running git processes; later results are dropped. */
   dispose(): void {
     this.lifetime.abort();
@@ -100,6 +113,9 @@ export class GraphSession {
   private async dispatch(request: WebviewMessage): Promise<void> {
     switch (request.type) {
       case 'ready':
+        if (this.reviewFile.file !== undefined) {
+          this.post(this.reviewFile);
+        }
         this.resetHistory();
         await this.loadNextPage();
         return;
@@ -134,6 +150,14 @@ export class GraphSession {
           throw new Error(`${path} is not changed by ${hash}`);
         }
         await this.openDiff(toDiffRequest(this.options.repositoryRoot, hash, parent, file, preview));
+        return;
+      }
+      case 'startReview': {
+        const { parent, files } = await this.filesOf(request.hash);
+        const effect = start(files.map((f) => f.path), request.path);
+        if (effect.type === 'openFile') {
+          await this.startReview({ repositoryRoot: this.options.repositoryRoot, commit: request.hash, parent, files, index: effect.index });
+        }
         return;
       }
     }

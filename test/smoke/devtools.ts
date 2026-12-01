@@ -1,4 +1,4 @@
-/** Chrome DevTools Protocol access to the workbench window; smoke.mjs opens the port. Extension tests can't press keys. */
+/** Chrome DevTools Protocol access to the workbench window and the view; smoke.mjs opens the port. Extension tests can't press keys. */
 
 function devtoolsPort(): string {
   const port = process.env['GGS_DEVTOOLS_PORT'];
@@ -8,30 +8,34 @@ function devtoolsPort(): string {
   return port;
 }
 
-async function workbenchSocketUrl(): Promise<string> {
+/** The workbench window, or the frame hosting this extension's webview. */
+type Target = 'workbench' | 'webview';
+
+async function socketUrl(target: Target): Promise<string> {
+  const [type, urlPart] = target === 'workbench' ? ['page', 'workbench'] : ['iframe', 'extensionId=mtunix.git-graph-sidebar'];
   const targets: unknown = await (await fetch(`http://127.0.0.1:${devtoolsPort()}/json/list`)).json();
   const candidates: readonly unknown[] = Array.isArray(targets) ? targets : [];
-  for (const target of candidates) {
+  for (const candidate of candidates) {
     if (
-      typeof target === 'object' &&
-      target !== null &&
-      'type' in target &&
-      target.type === 'page' &&
-      'url' in target &&
-      typeof target.url === 'string' &&
-      target.url.includes('workbench') &&
-      'webSocketDebuggerUrl' in target &&
-      typeof target.webSocketDebuggerUrl === 'string'
+      typeof candidate === 'object' &&
+      candidate !== null &&
+      'type' in candidate &&
+      candidate.type === type &&
+      'url' in candidate &&
+      typeof candidate.url === 'string' &&
+      candidate.url.includes(urlPart) &&
+      'webSocketDebuggerUrl' in candidate &&
+      typeof candidate.webSocketDebuggerUrl === 'string'
     ) {
-      return target.webSocketDebuggerUrl;
+      return candidate.webSocketDebuggerUrl;
     }
   }
-  throw new Error(`No workbench page among DevTools targets: ${JSON.stringify(targets)}`);
+  throw new Error(`No ${target} among DevTools targets: ${JSON.stringify(targets)}`);
 }
 
 /** Sends `commands` in order, each after the previous one's reply; returns the replies' results. */
-async function send(commands: readonly { readonly method: string; readonly params: object }[]): Promise<unknown[]> {
-  const socket = new WebSocket(await workbenchSocketUrl());
+async function send(commands: readonly { readonly method: string; readonly params: object }[], target: Target = 'workbench'): Promise<unknown[]> {
+  const socket = new WebSocket(await socketUrl(target));
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true });
     socket.addEventListener('error', reject, { once: true });
@@ -76,9 +80,15 @@ export async function pressFunctionKey(n: number, modifiers: { readonly shift?: 
   ]);
 }
 
-export async function evaluate(expression: string): Promise<unknown> {
-  const [result] = await send([{ method: 'Runtime.evaluate', params: { expression, returnByValue: true } }]);
+export async function evaluate(expression: string, target: Target = 'workbench'): Promise<unknown> {
+  const [result] = await send([{ method: 'Runtime.evaluate', params: { expression, returnByValue: true } }], target);
   return typeof result === 'object' && result !== null && 'result' in result && typeof result.result === 'object' && result.result !== null && 'value' in result.result
     ? result.result.value
     : undefined;
+}
+
+/** Evaluates `expression` with the view's document bound to `view`; undefined until the view has loaded. */
+export function evaluateInView(expression: string): Promise<unknown> {
+  // The webview target is VS Code's host page; the view's document is its same-origin `active-frame`.
+  return evaluate(`(view => view && (${expression}))(document.getElementById('active-frame')?.contentDocument)`, 'webview');
 }

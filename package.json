@@ -103,12 +103,14 @@
       {
         "command": "gitGraphSidebar.nextChange",
         "title": "%command.nextChange%",
-        "category": "%command.category%"
+        "category": "%command.category%",
+        "icon": "$(arrow-down)"
       },
       {
         "command": "gitGraphSidebar.previousChange",
         "title": "%command.previousChange%",
-        "category": "%command.category%"
+        "category": "%command.category%",
+        "icon": "$(arrow-up)"
       }
     ],
     "menus": {
@@ -117,6 +119,18 @@
           "command": "gitGraphSidebar.selectRefFilter",
           "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
           "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "gitGraphSidebar.previousChange",
+          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitGraphSidebar.nextChange",
+          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar",
+          "group": "navigation@2"
         }
       ],
       "commandPalette": [
