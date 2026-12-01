@@ -9,6 +9,7 @@ import {
   type HistoryRow,
   type HostMessage,
   type ReviewFileMessage,
+  type RowMenuContext,
   type SearchInput,
   type SearchResultRow,
 } from '../protocol';
@@ -212,9 +213,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
               <li
                 class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
                 tabIndex={-1}
+                data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash })}
                 onClick={() => {
                   toggle(row.commit.hash);
                 }}
+                onContextMenu={hover.hide}
                 onKeyDown={startReviewOnF7(row.commit.hash)}
                 onMouseEnter={(event) => {
                   hover.enterRow(row.commit, event.currentTarget);
@@ -273,6 +276,11 @@ function AuthorAndDate({ commit }: { readonly commit: Pick<CommitRow, 'author' |
   );
 }
 
+/** VS Code's Cut, Copy and Paste would act on no text in a row. */
+function menuContext(context: RowMenuContext): string {
+  return JSON.stringify({ ...context, preventDefaultContextMenuItems: true });
+}
+
 function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
   return (
     <li class="row">
@@ -286,7 +294,7 @@ function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
 }
 
 function FileRow({
-  commit: { graph },
+  commit: { graph, hash },
   file,
   current,
   onOpen,
@@ -305,6 +313,7 @@ function FileRow({
       class={current ? 'row file current' : 'row file'}
       aria-current={current}
       tabIndex={-1}
+      data-vscode-context={menuContext({ webviewSection: 'file', hash, path: file.path })}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
         onOpen(true);

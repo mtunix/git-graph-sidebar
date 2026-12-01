@@ -156,6 +156,34 @@ export interface StartReviewMessage {
   readonly path?: string;
 }
 
+/** Webview → host: put a commit's full message on the clipboard. */
+export interface CopyMessageMessage {
+  readonly type: 'copyMessage';
+  readonly hash: string;
+}
+
+/** Webview → host: open one file of a commit as of the commit, or its working-tree copy. */
+export interface OpenFileMessage {
+  readonly type: 'openFile';
+  readonly hash: string;
+  readonly path: string;
+  readonly at: 'revision' | 'workingTree';
+}
+
+/** Webview → host: show the working-tree copy of one file of a commit in the Explorer. */
+export interface RevealFileMessage {
+  readonly type: 'revealFile';
+  readonly hash: string;
+  readonly path: string;
+}
+
+/** Webview → host: put the repository-relative path of one file of a commit on the clipboard. */
+export interface CopyPathMessage {
+  readonly type: 'copyPath';
+  readonly hash: string;
+  readonly path: string;
+}
+
 /** The search box: its text and toggles. */
 export interface SearchInput {
   readonly text: string;
@@ -189,6 +217,10 @@ export type WebviewMessage =
   | LoadCommitDetailsMessage
   | CopyHashMessage
   | StartReviewMessage
+  | CopyMessageMessage
+  | OpenFileMessage
+  | RevealFileMessage
+  | CopyPathMessage
   | SearchMessage
   | RefreshMessage
   | RepositoryChangedMessage;
@@ -245,6 +277,30 @@ export interface SearchResultsMessage {
 
 export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage | SearchResultsMessage;
 
+/** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
+ * menu items whose `when` names its `webviewSection`. */
+export type RowMenuContext =
+  | { readonly webviewSection: 'commit'; readonly hash: string }
+  | { readonly webviewSection: 'file'; readonly hash: string; readonly path: string };
+
+/** The argument VS Code passes a row menu's command; type only, the session validates hash and path. */
+export function parseRowMenuCommand(context: unknown): { readonly webview: string; readonly row: RowMenuContext } | undefined {
+  if (typeof context !== 'object' || context === null || !('webview' in context) || typeof context.webview !== 'string') {
+    return undefined;
+  }
+  if (!('hash' in context) || typeof context.hash !== 'string' || !('webviewSection' in context)) {
+    return undefined;
+  }
+  const { webview, hash } = context;
+  if (context.webviewSection === 'commit') {
+    return { webview, row: { webviewSection: 'commit', hash } };
+  }
+  if (context.webviewSection === 'file' && 'path' in context && typeof context.path === 'string') {
+    return { webview, row: { webviewSection: 'file', hash, path: context.path } };
+  }
+  return undefined;
+}
+
 /** UI strings the host localises with `vscode.l10n` and embeds in the webview's HTML; `{0}`… are filled in the webview. */
 export const WEBVIEW_STRING_KEYS = [
   'copyHash',
@@ -291,6 +347,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     if (value.type === 'copyHash' && 'hash' in value && isObjectName(value.hash)) {
       return { type: 'copyHash', hash: value.hash };
     }
+    if (value.type === 'copyMessage' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'copyMessage', hash: value.hash };
+    }
     if (
       value.type === 'openDiff' &&
       'hash' in value &&
@@ -301,6 +360,14 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
       typeof value.preview === 'boolean'
     ) {
       return { type: 'openDiff', hash: value.hash, path: value.path, preview: value.preview };
+    }
+    if ('hash' in value && isObjectName(value.hash) && 'path' in value && typeof value.path === 'string') {
+      if (value.type === 'openFile' && 'at' in value && (value.at === 'revision' || value.at === 'workingTree')) {
+        return { type: 'openFile', hash: value.hash, path: value.path, at: value.at };
+      }
+      if (value.type === 'revealFile' || value.type === 'copyPath') {
+        return { type: value.type, hash: value.hash, path: value.path };
+      }
     }
     if (value.type === 'setRefFilter' && 'filter' in value && isRefFilter(value.filter)) {
       return { type: 'setRefFilter', filter: value.filter };

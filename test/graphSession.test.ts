@@ -1,7 +1,7 @@
-import { symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { GraphSession } from '../src/core/graphSession';
+import { GraphSession, type FileView } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
 import { GraphColor, PROTOCOL_VERSION, type CommitRef, type HistoryRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
@@ -19,12 +19,14 @@ describe('GraphSession', () => {
   let diffs: DiffRequest[];
   let copied: string[];
   let reviews: ReviewStart[];
+  let shown: FileView[];
 
   function start(pageSize: number, refFilter?: RefFilter): void {
     messages = [];
     diffs = [];
     copied = [];
     reviews = [];
+    shown = [];
     session = new GraphSession(
       { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
@@ -38,6 +40,10 @@ describe('GraphSession', () => {
       },
       (review) => {
         reviews.push(review);
+        return Promise.resolve();
+      },
+      (file) => {
+        shown.push(file);
         return Promise.resolve();
       },
     );
@@ -366,6 +372,15 @@ describe('GraphSession', () => {
     expect(copied).toEqual([hash]);
   });
 
+  it('copies a commit message with its body', async () => {
+    const hash = await repo.commit('subject', { body: 'body\n\n  indented' });
+    start(200);
+
+    await session.handle({ type: 'copyMessage', hash });
+
+    expect(copied).toEqual(['subject\n\nbody\n\n  indented']);
+  });
+
   describe('openDiff', () => {
     let parent: string;
     let hash: string;
@@ -504,6 +519,77 @@ describe('GraphSession', () => {
     });
   });
 
+  describe('file actions', () => {
+    let parent: string;
+    let hash: string;
+
+    beforeEach(async () => {
+      parent = await repo.commit('base', { files: { 'mod.txt': 'a\n', 'del.txt': 'd\n' } });
+      hash = await repo.commit('change', { files: { 'mod.txt': 'b\n', 'del.txt': null } });
+      start(200);
+    });
+
+    it('opens a file as of the commit', async () => {
+      await session.handle({ type: 'openFile', hash, path: 'mod.txt', at: 'revision' });
+
+      expect(shown).toEqual([{ kind: 'revision', file: { repositoryRoot: repo.path, revision: hash, path: 'mod.txt' } }]);
+    });
+
+    it('opens a deleted file as of the parent, its last version', async () => {
+      await session.handle({ type: 'openFile', hash, path: 'del.txt', at: 'revision' });
+
+      expect(shown).toEqual([{ kind: 'revision', file: { repositoryRoot: repo.path, revision: parent, path: 'del.txt' } }]);
+    });
+
+    it('opens the working-tree copy of a file', async () => {
+      await session.handle({ type: 'openFile', hash, path: 'mod.txt', at: 'workingTree' });
+
+      expect(shown).toEqual([{ kind: 'workingTree', path: join(repo.path, 'mod.txt'), reveal: false }]);
+    });
+
+    it('reveals the working-tree copy of a file in the Explorer', async () => {
+      await session.handle({ type: 'revealFile', hash, path: 'mod.txt' });
+
+      expect(shown).toEqual([{ kind: 'workingTree', path: join(repo.path, 'mod.txt'), reveal: true }]);
+    });
+
+    it.each([
+      ['opening', { type: 'openFile', at: 'workingTree' }],
+      ['revealing', { type: 'revealFile' }],
+    ])('reports a file the working tree no longer has when %s it', async (_, action) => {
+      await session.handle({ ...action, hash, path: 'del.txt' });
+
+      expect(shown).toEqual([{ kind: 'missing', path: 'del.txt' }]);
+    });
+
+    it('reports a file that is a directory in the working tree now', async () => {
+      await rm(join(repo.path, 'mod.txt'));
+      await mkdir(join(repo.path, 'mod.txt'));
+
+      await session.handle({ type: 'openFile', hash, path: 'mod.txt', at: 'workingTree' });
+
+      expect(shown).toEqual([{ kind: 'missing', path: 'mod.txt' }]);
+    });
+
+    it('copies the repository-relative path of a file', async () => {
+      const nested = await repo.commit('nested', { files: { 'dir/sub.txt': 's\n' } });
+
+      await session.handle({ type: 'copyPath', hash: nested, path: 'dir/sub.txt' });
+
+      expect(copied).toEqual(['dir/sub.txt']);
+    });
+
+    it.each([
+      ['openFile at the revision', { type: 'openFile', at: 'revision' }],
+      ['openFile in the working tree', { type: 'openFile', at: 'workingTree' }],
+      ['revealFile', { type: 'revealFile' }],
+      ['copyPath', { type: 'copyPath' }],
+    ])('rejects %s of a path the commit did not change', async (_, action) => {
+      await expect(session.handle({ ...action, hash, path: 'untouched.txt' })).rejects.toThrow(`untouched.txt is not changed by ${hash}`);
+      expect([shown, copied]).toEqual([[], []]);
+    });
+  });
+
   it.each([
     ['a ready from another protocol version', { type: 'ready', protocolVersion: PROTOCOL_VERSION + 1 }],
     ['an unknown message type', { type: 'unknown', protocolVersion: PROTOCOL_VERSION }],
@@ -515,6 +601,14 @@ describe('GraphSession', () => {
     ['a copyHash whose hash is not an object name', { type: 'copyHash', hash: 'HEAD' }],
     ['a startReview whose hash is not an object name', { type: 'startReview', hash: 'HEAD' }],
     ['a startReview whose path is not a string', { type: 'startReview', hash: '0'.repeat(40), path: 1 }],
+    ['a copyMessage whose hash is not an object name', { type: 'copyMessage', hash: 'HEAD' }],
+    ['an openFile whose hash is not an object name', { type: 'openFile', hash: 'HEAD', path: 'a.txt', at: 'revision' }],
+    ['an openFile whose path is not a string', { type: 'openFile', hash: '0'.repeat(40), path: 1, at: 'revision' }],
+    ['an openFile at neither a revision nor the working tree', { type: 'openFile', hash: '0'.repeat(40), path: 'a.txt', at: 'HEAD' }],
+    ['a revealFile whose hash is not an object name', { type: 'revealFile', hash: 'HEAD', path: 'a.txt' }],
+    ['a revealFile whose path is not a string', { type: 'revealFile', hash: '0'.repeat(40) }],
+    ['a copyPath whose hash is not an object name', { type: 'copyPath', hash: 'HEAD', path: 'a.txt' }],
+    ['a copyPath whose path is not a string', { type: 'copyPath', hash: '0'.repeat(40) }],
     ['a search without a numeric id', { type: 'search', id: '1', text: 'x', matchCase: false, regex: false }],
     ['a search without string text', { type: 'search', id: 1, text: 1, matchCase: false, regex: false }],
     ['a search without a boolean Match Case', { type: 'search', id: 1, text: 'x', matchCase: 'no', regex: false }],

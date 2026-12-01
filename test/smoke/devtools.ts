@@ -80,6 +80,16 @@ export async function pressFunctionKey(n: number, modifiers: { readonly shift?: 
   ]);
 }
 
+/** A left click at workbench window coordinates, as the mouse would send it. */
+export async function clickAt(x: number, y: number): Promise<void> {
+  const event = { x, y, button: 'left', clickCount: 1 };
+  await send([
+    { method: 'Input.dispatchMouseEvent', params: { type: 'mouseMoved', x, y } },
+    { method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', ...event } },
+    { method: 'Input.dispatchMouseEvent', params: { type: 'mouseReleased', ...event } },
+  ]);
+}
+
 export async function evaluate(expression: string, target: Target = 'workbench'): Promise<unknown> {
   const [result] = await send([{ method: 'Runtime.evaluate', params: { expression, returnByValue: true } }], target);
   return typeof result === 'object' && result !== null && 'result' in result && typeof result.result === 'object' && result.result !== null && 'value' in result.result

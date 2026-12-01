@@ -12,5 +12,11 @@
   "command.fetch": "Fetch",
   "command.refresh": "Refresh",
   "command.nextChange": "Next Change",
-  "command.previousChange": "Previous Change"
+  "command.previousChange": "Previous Change",
+  "command.copyCommitHash": "Copy Commit Hash",
+  "command.copyCommitMessage": "Copy Commit Message",
+  "command.openFileAtRevision": "Open File at Revision",
+  "command.openCurrentFile": "Open Current File",
+  "command.revealFileInExplorer": "Reveal in Explorer",
+  "command.copyRelativePath": "Copy Relative Path"
 }
