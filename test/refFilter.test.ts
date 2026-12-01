@@ -22,7 +22,7 @@ describe('GraphSession ref filter', () => {
   }
 
   function rows(): (readonly CommitRow[])[] {
-    return messages.flatMap((message) => (message.type === 'rows' || message.type === 'appendRows' ? [message.rows] : []));
+    return messages.flatMap((message) => (message.type === 'rows' || message.type === 'appendRows' ? [message.rows.filter((row) => 'hash' in row)] : []));
   }
 
   /** Subjects of every page posted, newest first. */

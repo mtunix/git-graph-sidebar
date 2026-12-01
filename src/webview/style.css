@@ -43,6 +43,18 @@ body {
   text-overflow: ellipsis;
 }
 
+/* The built-in IconLabel's description. */
+.subject > .description {
+  margin-left: 0.5em;
+  font-size: 0.9em;
+  opacity: 0.7;
+  white-space: pre;
+}
+
+.vscode-light .subject > .description {
+  opacity: 0.95;
+}
+
 .row:focus {
   outline: 1px solid var(--vscode-list-focusOutline);
   outline-offset: -1px;

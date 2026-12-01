@@ -1,16 +1,16 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PROTOCOL_VERSION, type CommitDetails, type CommitRow, type FileChange, type HostMessage, type ReviewFileMessage } from '../protocol';
+import { PROTOCOL_VERSION, type ChangesRow, type CommitDetails, type CommitRow, type FileChange, type HistoryRow, type HostMessage, type ReviewFileMessage } from '../protocol';
 import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
-import { formatRelativeDate } from './l10n';
+import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
 import { flattenRows, type ViewRow } from './rows';
 import { VirtualList } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
-  const [commits, setCommits] = useState<readonly CommitRow[]>([]);
+  const [commits, setCommits] = useState<readonly HistoryRow[]>([]);
   const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
   const state = useRef<WebviewState>(vscode.getState() ?? { scrollTop: 0, expanded: [] });
@@ -68,10 +68,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   // Only loaded commits ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
-    for (const { hash } of commits) {
-      if (expanded.has(hash) && !requested.current.has(hash)) {
-        requested.current.add(hash);
-        vscode.postMessage({ type: 'expandCommit', hash });
+    for (const row of commits) {
+      if ('hash' in row && expanded.has(row.hash) && !requested.current.has(row.hash)) {
+        requested.current.add(row.hash);
+        vscode.postMessage({ type: 'expandCommit', hash: row.hash });
       }
     }
   }, [vscode, commits, expanded]);
@@ -131,9 +131,13 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       <VirtualList
         items={rows}
         rowHeight={SWIMLANE_HEIGHT}
-        itemKey={(row: ViewRow) => (row.kind === 'commit' ? row.commit.hash : `${row.commit.hash}:${row.file.path}`)}
+        itemKey={(row: ViewRow) =>
+          row.kind === 'commit' ? row.commit.hash : row.kind === 'changes' ? row.changes.direction : `${row.commit.hash}:${row.file.path}`
+        }
         renderItem={(row: ViewRow) =>
-          row.kind === 'commit' ? (
+          row.kind === 'changes' ? (
+            <ChangesItem row={row.changes} />
+          ) : row.kind === 'commit' ? (
             <li
               class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
               tabIndex={-1}
@@ -189,6 +193,18 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         />
       )}
     </>
+  );
+}
+
+function ChangesItem({ row }: { readonly row: ChangesRow }): JSX.Element {
+  return (
+    <li class="row">
+      <Graph graph={row.graph} />
+      <span class="subject">
+        {row.direction === 'incoming' ? strings.incomingChanges : strings.outgoingChanges}
+        <span class="description">{row.ref}</span>
+      </span>
+    </li>
   );
 }
 

@@ -82,17 +82,36 @@ export interface LaneLayoutOptions {
    * parent may sit on a later page, and a miss there makes a page split change colours.
    */
   readonly findHistoryItem?: (id: string) => ISCMHistoryItem | undefined;
+  readonly addIncomingChanges?: boolean | undefined;
+  readonly addOutgoingChanges?: boolean | undefined;
+  /** Of the current ref and its remote ref. */
+  readonly mergeBase?: string | undefined;
 }
 
-/** `toISCMHistoryItemViewModelArray`'s lane pass, resumable: appending pages in order equals one append of all of them. */
+/** The incoming or outgoing changes item; `author` is the remote or current ref's name. */
+export interface ChangesHistoryItem extends ISCMHistoryItem {
+  readonly author: string;
+}
+
+export type ChangesViewModel = ISCMHistoryItemViewModel<ChangesHistoryItem> & {
+  readonly kind: 'incoming-changes' | 'outgoing-changes';
+};
+
+export type LaneLayoutViewModel<T extends ISCMHistoryItem> = (ISCMHistoryItemViewModel<T> & { readonly kind: 'HEAD' | 'node' }) | ChangesViewModel;
+
+/**
+ * `toISCMHistoryItemViewModelArray`'s lane pass and incoming/outgoing changes nodes, resumable: appending pages in order
+ * equals one append of all of them.
+ */
 export class LaneLayout {
   private swimlanes: readonly ISCMHistoryItemGraphNode[] = [];
   private colorIndex = -1;
+  private previous: ISCMHistoryItemViewModel | undefined;
 
   constructor(private readonly options: LaneLayoutOptions = {}) {}
 
   /** `historyItems` continue the previous append in topological order, newest first. */
-  append<T extends ISCMHistoryItem>(historyItems: readonly T[]): ISCMHistoryItemViewModel<T>[] {
+  append<T extends ISCMHistoryItem>(historyItems: readonly T[]): LaneLayoutViewModel<T>[] {
     const {
       colorMap = new Map<string, GraphColor | undefined>(),
       currentHistoryItemRef,
@@ -100,10 +119,10 @@ export class LaneLayout {
       currentHistoryItemBaseRef,
       findHistoryItem,
     } = this.options;
-    const viewModels: ISCMHistoryItemViewModel<T>[] = [];
+    const viewModels: LaneLayoutViewModel<T>[] = [];
 
     for (const historyItem of historyItems) {
-      const kind = historyItem.id === currentHistoryItemRef?.revision ? 'HEAD' : 'node';
+      const kind: 'HEAD' | 'node' = historyItem.id === currentHistoryItemRef?.revision ? 'HEAD' : 'node';
       const inputSwimlanes = this.swimlanes.map((i) => ({ ...i }));
       const outputSwimlanes: ISCMHistoryItemGraphNode[] = [];
 
@@ -177,11 +196,106 @@ export class LaneLayout {
         compareHistoryItemRefs(ref1, ref2, currentHistoryItemRef, currentHistoryItemRemoteRef, currentHistoryItemBaseRef),
       );
 
-      viewModels.push({ historyItem: { ...historyItem, references }, kind, inputSwimlanes, outputSwimlanes });
+      const incomingChanges = this.incomingChanges(historyItem.id);
+      if (incomingChanges !== undefined) {
+        viewModels.push(incomingChanges);
+      }
+      const viewModel = { historyItem: { ...historyItem, references }, kind, inputSwimlanes, outputSwimlanes };
+      const outgoingChanges = kind === 'HEAD' ? this.outgoingChanges(viewModel) : undefined;
+      if (outgoingChanges !== undefined) {
+        viewModels.push(outgoingChanges);
+      }
+      viewModels.push(viewModel);
+      this.previous = viewModel;
       this.swimlanes = outputSwimlanes;
     }
 
     return viewModels;
+  }
+
+  /** The incoming changes node, directly above the merge base; renames the incoming swimlanes of the item above. */
+  private incomingChanges(historyItemId: string): ChangesViewModel | undefined {
+    const { currentHistoryItemRef, currentHistoryItemRemoteRef, addIncomingChanges, mergeBase } = this.options;
+    if (
+      !addIncomingChanges ||
+      !mergeBase ||
+      historyItemId !== mergeBase ||
+      currentHistoryItemRemoteRef === undefined ||
+      currentHistoryItemRef?.revision === currentHistoryItemRemoteRef.revision ||
+      currentHistoryItemRemoteRef.revision === mergeBase
+    ) {
+      return undefined;
+    }
+
+    // A lane leaves the swimlanes only at its own item, so the item above the merge base is the last one leading to it.
+    const before = this.previous;
+    if (before === undefined || !before.outputSwimlanes.some((node) => node.id === mergeBase)) {
+      return undefined;
+    }
+
+    // There is a known edge case in which the incoming changes have already
+    // been merged. For this scenario, we will not be showing the incoming
+    // changes history item. https://github.com/microsoft/vscode/issues/276064
+    if (before.historyItem.parentIds.length === 2 && before.historyItem.parentIds.includes(mergeBase)) {
+      return undefined;
+    }
+
+    // Before the rename below: `this.swimlanes` is `before.outputSwimlanes`.
+    const outputSwimlanes = this.swimlanes.map((i) => ({ ...i }));
+
+    // Update the before node so that the incoming and outgoing swimlanes
+    // point to the `incoming-changes` node instead of the merge base
+    const toIncoming = (node: ISCMHistoryItemGraphNode): ISCMHistoryItemGraphNode =>
+      node.id === mergeBase && node.color === historyItemRemoteRefColor ? { ...node, id: SCMIncomingHistoryItemId } : node;
+    for (const swimlanes of [before.inputSwimlanes, before.outputSwimlanes]) {
+      swimlanes.splice(0, swimlanes.length, ...swimlanes.map(toIncoming));
+    }
+
+    return {
+      historyItem: { id: SCMIncomingHistoryItemId, parentIds: [mergeBase], author: currentHistoryItemRemoteRef.name },
+      kind: 'incoming-changes',
+      inputSwimlanes: before.outputSwimlanes.map((i) => ({ ...i })),
+      outputSwimlanes,
+    };
+  }
+
+  /** The outgoing changes node, directly above `current`; adds the lane from it to `current`'s input swimlanes. */
+  private outgoingChanges(current: ISCMHistoryItemViewModel): ChangesViewModel | undefined {
+    const { currentHistoryItemRef, currentHistoryItemRemoteRef, addOutgoingChanges, mergeBase } = this.options;
+    const currentRevision = currentHistoryItemRef?.revision;
+    if (
+      !addOutgoingChanges ||
+      !mergeBase ||
+      currentHistoryItemRef === undefined ||
+      !currentRevision ||
+      currentRevision === currentHistoryItemRemoteRef?.revision ||
+      currentRevision === mergeBase
+    ) {
+      return undefined;
+    }
+
+    // Copy the input swimlanes from the current history item ref
+    const inputSwimlanes = current.inputSwimlanes.slice(0);
+
+    // Copy the input swimlanes and add the current history item ref
+    const outputSwimlanes = inputSwimlanes.slice(0).concat({
+      id: currentRevision,
+      color: historyItemRefColor,
+    });
+
+    // Update the input swimlane for the current history item
+    // ref so that it connects with the outgoing changes node
+    current.inputSwimlanes.push({
+      id: currentRevision,
+      color: historyItemRefColor,
+    });
+
+    return {
+      historyItem: { id: SCMOutgoingHistoryItemId, parentIds: [currentRevision], author: currentHistoryItemRef.name },
+      kind: 'outgoing-changes',
+      inputSwimlanes,
+      outputSwimlanes,
+    };
   }
 }
 
@@ -196,116 +310,16 @@ export function toISCMHistoryItemViewModelArray(
   mergeBase?: string,
 ): ISCMHistoryItemViewModel[] {
   const historyItemsById = new Map(historyItems.map((historyItem) => [historyItem.id, historyItem]));
-  const viewModels = new LaneLayout({
+  return new LaneLayout({
     colorMap,
     currentHistoryItemRef,
     currentHistoryItemRemoteRef,
     currentHistoryItemBaseRef,
     findHistoryItem: (id) => historyItemsById.get(id),
-  }).append(historyItems);
-
-  // Add incoming/outgoing changes history item view models. While working
-  // with the view models is a little bit more complex, we are doing this
-  // after creating the view models so that we can use the swimlane colors
-  // to add the incoming/outgoing changes history items view models to the
-  // correct swimlanes.
-  addIncomingOutgoingChangesHistoryItems(
-    viewModels,
-    currentHistoryItemRef,
-    currentHistoryItemRemoteRef,
     addIncomingChanges,
     addOutgoingChanges,
     mergeBase,
-  );
-
-  return viewModels;
-}
-
-function addIncomingOutgoingChangesHistoryItems(
-  viewModels: ISCMHistoryItemViewModel[],
-  currentHistoryItemRef?: ISCMHistoryItemRef,
-  currentHistoryItemRemoteRef?: ISCMHistoryItemRef,
-  addIncomingChanges?: boolean,
-  addOutgoingChanges?: boolean,
-  mergeBase?: string,
-): void {
-  if (currentHistoryItemRef?.revision !== currentHistoryItemRemoteRef?.revision && mergeBase) {
-    // Incoming changes node
-    if (addIncomingChanges && currentHistoryItemRemoteRef && currentHistoryItemRemoteRef.revision !== mergeBase) {
-      // Find the before/after indices using the merge base (might not be present if the merge base history item is not loaded yet)
-      const beforeHistoryItemIndex = viewModels.findLastIndex((vm) => vm.outputSwimlanes.some((node) => node.id === mergeBase));
-      const afterHistoryItemIndex = viewModels.findIndex((vm) => vm.historyItem.id === mergeBase);
-      const before = viewModels[beforeHistoryItemIndex];
-      const after = viewModels[afterHistoryItemIndex];
-
-      if (before !== undefined && after !== undefined) {
-        // There is a known edge case in which the incoming changes have already
-        // been merged. For this scenario, we will not be showing the incoming
-        // changes history item. https://github.com/microsoft/vscode/issues/276064
-        const incomingChangeMerged =
-          before.historyItem.parentIds.length === 2 && before.historyItem.parentIds.includes(mergeBase);
-
-        if (!incomingChangeMerged) {
-          // Update the before node so that the incoming and outgoing swimlanes
-          // point to the `incoming-changes` node instead of the merge base
-          const toIncoming = (node: ISCMHistoryItemGraphNode): ISCMHistoryItemGraphNode =>
-            node.id === mergeBase && node.color === historyItemRemoteRefColor ? { ...node, id: SCMIncomingHistoryItemId } : node;
-          const updatedBefore = {
-            ...before,
-            inputSwimlanes: before.inputSwimlanes.map(toIncoming),
-            outputSwimlanes: before.outputSwimlanes.map(toIncoming),
-          };
-          viewModels[beforeHistoryItemIndex] = updatedBefore;
-
-          // Create incoming changes node
-          const inputSwimlanes = updatedBefore.outputSwimlanes.map((i) => ({ ...i }));
-          const outputSwimlanes = after.inputSwimlanes.map((i) => ({ ...i }));
-
-          // Insert incoming changes node
-          viewModels.splice(afterHistoryItemIndex, 0, {
-            historyItem: { id: SCMIncomingHistoryItemId, parentIds: [mergeBase] },
-            kind: 'incoming-changes',
-            inputSwimlanes,
-            outputSwimlanes,
-          });
-        }
-      }
-    }
-
-    // Outgoing changes node
-    const currentRevision = currentHistoryItemRef?.revision;
-    if (addOutgoingChanges && currentRevision && currentRevision !== mergeBase) {
-      // Find the index of the current history item view model (might not be present if the current history item is not loaded yet)
-      const currentHistoryItemRefIndex = viewModels.findIndex((vm) => vm.kind === 'HEAD' && vm.historyItem.id === currentRevision);
-      const current = viewModels[currentHistoryItemRefIndex];
-
-      if (current !== undefined) {
-        // Copy the input swimlanes from the current history item ref
-        const inputSwimlanes = current.inputSwimlanes.slice(0);
-
-        // Copy the input swimlanes and add the current history item ref
-        const outputSwimlanes = inputSwimlanes.slice(0).concat({
-          id: currentRevision,
-          color: historyItemRefColor,
-        });
-
-        // Insert outgoing changes node
-        viewModels.splice(currentHistoryItemRefIndex, 0, {
-          historyItem: { id: SCMOutgoingHistoryItemId, parentIds: [currentRevision] },
-          kind: 'outgoing-changes',
-          inputSwimlanes,
-          outputSwimlanes,
-        });
-
-        // Update the input swimlane for the current history item
-        // ref so that it connects with the outgoing changes node
-        current.inputSwimlanes.push({
-          id: currentRevision,
-          color: historyItemRefColor,
-        });
-      }
-    }
-  }
+  }).append(historyItems);
 }
 
 export function compareHistoryItemRefs(

@@ -7,6 +7,16 @@ interface GitProcess {
   readonly exit: Promise<void>;
 }
 
+export class GitError extends Error {
+  /** Null when git was killed by a signal. */
+  constructor(
+    message: string,
+    readonly exitCode: number | null,
+  ) {
+    super(message);
+  }
+}
+
 /** `input` goes to git's stdin. */
 function spawnGit(gitPath: string, cwd: string, command: string, args: readonly string[], signal: AbortSignal, input = ''): GitProcess {
   const child = spawn(gitPath, [command, ...args], { cwd, signal, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -22,7 +32,7 @@ function spawnGit(gitPath: string, cwd: string, command: string, args: readonly 
         resolve();
       } else {
         const detail = Buffer.concat(stderr).toString('utf8').trim();
-        reject(new Error(`git ${command} exited with code ${String(code)}: ${detail}`));
+        reject(new GitError(`git ${command} exited with code ${String(code)}: ${detail}`, code));
       }
     });
   });

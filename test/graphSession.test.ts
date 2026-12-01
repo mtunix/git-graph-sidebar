@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
-import { GraphColor, PROTOCOL_VERSION, type CommitRef, type CommitRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
+import { GraphColor, PROTOCOL_VERSION, type CommitRef, type HistoryRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
@@ -102,12 +102,12 @@ describe('GraphSession', () => {
   });
 
   describe('paging', () => {
-    function pages(): [string, readonly CommitRow[]][] {
-      return messages.flatMap((message): [string, readonly CommitRow[]][] => (message.type === 'rows' || message.type === 'appendRows' ? [[message.type, message.rows]] : []));
+    function pages(): [string, readonly HistoryRow[]][] {
+      return messages.flatMap((message): [string, readonly HistoryRow[]][] => (message.type === 'rows' || message.type === 'appendRows' ? [[message.type, message.rows]] : []));
     }
 
     function hashes(): [string, string[]][] {
-      return pages().map(([type, rows]) => [type, rows.map((row) => row.hash)]);
+      return pages().map(([type, rows]) => [type, rows.map((row) => ('hash' in row ? row.hash : row.direction))]);
     }
 
     it('pages through history on request, each commit once in topological order, then an empty page', async () => {
@@ -528,7 +528,7 @@ describe('GraphSession', () => {
       start(200);
       await session.handle(ready);
       const [message] = messages;
-      return message?.type === 'rows' ? message.rows.map((row) => [row.hash, row.graph]) : [];
+      return message?.type === 'rows' ? message.rows.map((row) => ['hash' in row ? row.hash : row.direction, row.graph]) : [];
     }
 
     it('draws a linear history as one lane from the newest commit to the root', async () => {
@@ -748,7 +748,7 @@ describe('GraphSession', () => {
       start(200, refFilter);
       await session.handle(ready);
       const [message] = messages;
-      return message?.type === 'rows' ? message.rows.map((row) => [row.hash, row.refs]) : [];
+      return message?.type === 'rows' ? message.rows.filter((row) => 'hash' in row).map((row) => [row.hash, row.refs]) : [];
     }
 
     it('badges local branches, remote-tracking branches and tags on the commits they point at, in their colour', async () => {
@@ -838,6 +838,160 @@ describe('GraphSession', () => {
       await repo.checkout(first);
 
       expect(await refsByHash('auto')).toEqual([[first, []]]);
+    });
+  });
+
+  describe('incoming/outgoing changes', () => {
+    function pages(): (readonly HistoryRow[])[] {
+      return messages.flatMap((message) => (message.type === 'rows' || message.type === 'appendRows' ? [message.rows] : []));
+    }
+
+    function rows(): HistoryRow[] {
+      return pages().flat();
+    }
+
+    /** Subjects, and `<direction> <ref>` for a changes row. */
+    function labels(): string[] {
+      return rows().map((row) => ('direction' in row ? `${row.direction} ${row.ref}` : row.subject));
+    }
+
+    /** `root` pushed to origin/main as main's upstream. */
+    async function tracked(): Promise<void> {
+      await repo.commit('root');
+      await repo.addRemote('origin');
+      await repo.push('origin', 'main', { setUpstream: true });
+    }
+
+    it('marks outgoing changes above HEAD when ahead of the upstream', async () => {
+      await tracked();
+      await repo.commit('local');
+      start(200);
+
+      await session.handle(ready);
+
+      expect(labels()).toEqual(['outgoing main', 'local', 'root']);
+      expect(rows()[0]?.graph).toEqual({
+        inputLanes: [],
+        outputLanes: [R],
+        node: 0,
+        nodeColor: R,
+        nodeKind: 'outgoing-changes',
+        curves: [{ kind: 'outOfNode', color: R }],
+      });
+    });
+
+    it('marks incoming changes above the merge base when behind the upstream', async () => {
+      await tracked();
+      await repo.commit('upstream');
+      await repo.push('origin', 'main');
+      await repo.git('reset', '--quiet', '--hard', 'HEAD~1');
+      start(200);
+
+      await session.handle(ready);
+
+      expect(labels()).toEqual(['upstream', 'incoming origin/main', 'root']);
+      expect(rows()[1]?.graph).toEqual({
+        inputLanes: [REMOTE],
+        outputLanes: [REMOTE],
+        node: 0,
+        nodeColor: REMOTE,
+        nodeKind: 'incoming-changes',
+        curves: [
+          { kind: 'intoNode', color: REMOTE },
+          { kind: 'outOfNode', color: REMOTE },
+        ],
+      });
+    });
+
+    describe('diverged', () => {
+      async function diverged(): Promise<void> {
+        await tracked();
+        await repo.commit('upstream');
+        await repo.push('origin', 'main');
+        await repo.git('reset', '--quiet', '--hard', 'HEAD~1');
+        await repo.commit('local');
+      }
+
+      it('marks outgoing changes above HEAD and incoming changes in the upstream lane above the merge base', async () => {
+        await diverged();
+        start(200);
+
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['outgoing main', 'local', 'upstream', 'incoming origin/main', 'root']);
+        expect(rows()[0]?.graph).toMatchObject({ outputLanes: [R], node: 0, nodeColor: R, nodeKind: 'outgoing-changes' });
+        expect(rows()[3]?.graph).toEqual({
+          inputLanes: [R, REMOTE],
+          outputLanes: [R, REMOTE],
+          node: 1,
+          nodeColor: REMOTE,
+          nodeKind: 'incoming-changes',
+          curves: [
+            { kind: 'lane', from: 0, to: 0, color: R },
+            { kind: 'intoNode', color: REMOTE },
+            { kind: 'outOfNode', color: REMOTE },
+          ],
+        });
+      });
+
+      it('marks them on pages of one commit like on a single page', async () => {
+        await diverged();
+        start(200);
+        await session.handle(ready);
+        const singlePage = rows();
+        session.dispose();
+        start(1);
+
+        await session.handle(ready);
+        while (pages().at(-1)?.length !== 0) {
+          await session.handle(nextPage);
+        }
+
+        expect(rows()).toEqual(singlePage);
+      });
+
+      it('marks only outgoing changes when the upstream is not drawn', async () => {
+        await diverged();
+        start(200, ['refs/heads/main']);
+
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['outgoing main', 'local', 'root']);
+      });
+
+      it('marks only incoming changes when the current branch is not drawn, even with HEAD drawn by another branch', async () => {
+        await diverged();
+        await repo.branch('copy');
+        start(200, ['refs/heads/copy', 'refs/remotes/origin/main']);
+
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['local', 'upstream', 'incoming origin/main', 'root']);
+      });
+    });
+
+    it('marks nothing without an upstream', async () => {
+      await repo.commit('root');
+      await repo.commit('local');
+      start(200);
+
+      await session.handle(ready);
+
+      expect(labels()).toEqual(['local', 'root']);
+    });
+
+    it('marks nothing when the upstream shares no history', async () => {
+      await repo.commit('unrelated');
+      await repo.addRemote('origin');
+      await repo.push('origin', 'main');
+      await repo.checkout('--orphan=local');
+      await repo.commit('local');
+      await repo.git('branch', '--quiet', '--set-upstream-to=origin/main');
+      start(200);
+
+      await session.handle(ready);
+
+      expect(labels()).toEqual(['local', 'unrelated']);
     });
   });
 });

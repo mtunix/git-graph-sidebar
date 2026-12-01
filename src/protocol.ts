@@ -12,6 +12,16 @@ export interface CommitRow {
   readonly authorDate: number;
 }
 
+/** The built-in graph's summary row: outgoing directly above HEAD, incoming directly above the merge base with the upstream. */
+export interface ChangesRow {
+  readonly direction: 'incoming' | 'outgoing';
+  /** Incoming: the upstream's name; outgoing: the current branch's. */
+  readonly ref: string;
+  readonly graph: RowGraph;
+}
+
+export type HistoryRow = CommitRow | ChangesRow;
+
 /** A branch or tag pointing at a commit. */
 export interface CommitRef {
   /** Full ref name, e.g. `refs/remotes/origin/main`. */
@@ -159,13 +169,13 @@ export type WebviewMessage =
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
   readonly type: 'rows';
-  readonly rows: readonly CommitRow[];
+  readonly rows: readonly HistoryRow[];
 }
 
 /** Host → webview: the next page of history, below the loaded rows; empty once history ends. */
 export interface AppendRowsMessage {
   readonly type: 'appendRows';
-  readonly rows: readonly CommitRow[];
+  readonly rows: readonly HistoryRow[];
 }
 
 /** Host → webview: a commit's changed files, in the order the view lists them. */
@@ -197,7 +207,7 @@ export interface ReviewFileMessage {
 export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage;
 
 /** UI strings the host localises with `vscode.l10n` and embeds in the webview's HTML; `{0}`… are filled in the webview. */
-export const WEBVIEW_STRING_KEYS = ['copyHash', 'committer', 'oneFileChanged', 'filesChanged'] as const;
+export const WEBVIEW_STRING_KEYS = ['copyHash', 'committer', 'oneFileChanged', 'filesChanged', 'incomingChanges', 'outgoingChanges'] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 
 /** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
