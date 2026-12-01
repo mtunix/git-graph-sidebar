@@ -84,9 +84,20 @@ interface HistoryGraph {
 /** Hash, parents, subject, refs, author name, author date; `parseCommits` reads them by position. */
 const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
 
-/** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`,
- * writes the clipboard through `copy`, starts reviews through `startReview`, shows files through `showFile`, opens web
- * pages through `openExternal`. */
+/** What a session asks of the editor hosting its view. */
+export interface SessionHost {
+  /** To the view. */
+  post(message: HostMessage): void;
+  openDiff(diff: DiffRequest): Promise<void>;
+  /** Writes the clipboard. */
+  copy(text: string): Promise<void>;
+  startReview(review: ReviewStart): Promise<void>;
+  showFile(file: FileView): Promise<void>;
+  /** Opens a web page. */
+  openExternal(url: string): Promise<void>;
+}
+
+/** Git state of one repository, driven by webview messages. */
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
@@ -101,12 +112,7 @@ export class GraphSession {
 
   constructor(
     private readonly options: GraphSessionOptions,
-    private readonly post: (message: HostMessage) => void,
-    private readonly openDiff: (diff: DiffRequest) => Promise<void>,
-    private readonly copy: (text: string) => Promise<void>,
-    private readonly startReview: (review: ReviewStart) => Promise<void>,
-    private readonly showFile: (file: FileView) => Promise<void>,
-    private readonly openExternal: (url: string) => Promise<void>,
+    private readonly host: SessionHost,
   ) {
     this.filter = options.refFilter ?? 'auto';
   }
@@ -143,7 +149,7 @@ export class GraphSession {
       position?.repositoryRoot === this.options.repositoryRoot
         ? { type: 'reviewFile', file: { hash: position.commit, path: position.path } }
         : { type: 'reviewFile' };
-    this.post(this.reviewFile);
+    this.host.post(this.reviewFile);
   }
 
   /** Kills running git processes; later results are dropped. */
@@ -155,7 +161,7 @@ export class GraphSession {
     switch (request.type) {
       case 'ready':
         if (this.reviewFile.file !== undefined) {
-          this.post(this.reviewFile);
+          this.host.post(this.reviewFile);
         }
         this.commitLinks = false;
         this.resetHistory();
@@ -177,21 +183,21 @@ export class GraphSession {
         return;
       case 'expandCommit': {
         const { files } = await this.filesOf(request.hash);
-        this.post({ type: 'commitFiles', hash: request.hash, files });
+        this.host.post({ type: 'commitFiles', hash: request.hash, files });
         return;
       }
       case 'loadCommitDetails':
-        this.post({ type: 'commitDetails', hash: request.hash, details: await this.detailsOf(request.hash) });
+        this.host.post({ type: 'commitDetails', hash: request.hash, details: await this.detailsOf(request.hash) });
         return;
       case 'copyHash':
-        await this.copy(request.hash);
+        await this.host.copy(request.hash);
         return;
       case 'copyMessage':
-        await this.copy((await this.detailsOf(request.hash)).message);
+        await this.host.copy((await this.detailsOf(request.hash)).message);
         return;
       case 'openDiff': {
         const { hash, path, preview } = request;
-        await this.openDiff(toDiffRequest(this.options.repositoryRoot, hash, ...(await this.changeOf(hash, path)), preview));
+        await this.host.openDiff(toDiffRequest(this.options.repositoryRoot, hash, ...(await this.changeOf(hash, path)), preview));
         return;
       }
       case 'openFile': {
@@ -201,7 +207,7 @@ export class GraphSession {
         }
         const { left, right } = toDiffRequest(this.options.repositoryRoot, request.hash, ...(await this.changeOf(request.hash, request.path)), true);
         // A deleted file's commit side is empty; its parent side is the last version.
-        await this.showFile({ kind: 'revision', file: right.revision === undefined ? left : right });
+        await this.host.showFile({ kind: 'revision', file: right.revision === undefined ? left : right });
         return;
       }
       case 'revealFile':
@@ -209,21 +215,21 @@ export class GraphSession {
         return;
       case 'copyPath':
         await this.changeOf(request.hash, request.path);
-        await this.copy(request.path);
+        await this.host.copy(request.path);
         return;
       case 'openCommitOnRemote': {
         const url = (await this.history?.graph)?.commitUrl?.(request.hash);
         if (url === undefined) {
           throw new Error(`No web page for ${request.hash} on the linked remote`);
         }
-        await this.openExternal(url);
+        await this.host.openExternal(url);
         return;
       }
       case 'startReview': {
         const { parent, files } = await this.filesOf(request.hash);
         const effect = start(files.map((f) => f.path), request.path);
         if (effect.type === 'openFile') {
-          await this.startReview({ repositoryRoot: this.options.repositoryRoot, commit: request.hash, parent, files, index: effect.index });
+          await this.host.startReview({ repositoryRoot: this.options.repositoryRoot, commit: request.hash, parent, files, index: effect.index });
         }
         return;
       }
@@ -261,7 +267,7 @@ export class GraphSession {
   private async showWorkingTreeFile(hash: string, path: string, reveal: boolean): Promise<void> {
     await this.changeOf(hash, path);
     const absolute = join(this.options.repositoryRoot, path);
-    await this.showFile((await isFile(absolute)) ? { kind: 'workingTree', path: absolute, reveal } : { kind: 'missing', path });
+    await this.host.showFile((await isFile(absolute)) ? { kind: 'workingTree', path: absolute, reveal } : { kind: 'missing', path });
   }
 
   private async detailsOf(hash: string): Promise<CommitDetails> {
@@ -319,7 +325,7 @@ export class GraphSession {
   }
 
   private postGitFailure(error: unknown): void {
-    this.post({ type: 'emptyState', reason: 'gitFailed', message: error instanceof Error ? error.message : String(error) });
+    this.host.post({ type: 'emptyState', reason: 'gitFailed', message: error instanceof Error ? error.message : String(error) });
   }
 
   /** Cancels loading; the next page starts over from the newest commit. */
@@ -430,12 +436,12 @@ export class GraphSession {
     const commitLinks = graph.commitUrl !== undefined;
     if (commitLinks !== this.commitLinks) {
       this.commitLinks = commitLinks;
-      this.post({ type: 'commitLinks', available: commitLinks });
+      this.host.post({ type: 'commitLinks', available: commitLinks });
     }
     if (history.posted) {
-      this.post({ type: 'appendRows', rows });
+      this.host.post({ type: 'appendRows', rows });
     } else {
-      this.post(rows.length === 0 ? { type: 'emptyState', reason: 'noCommits' } : { type: 'rows', rows });
+      this.host.post(rows.length === 0 ? { type: 'emptyState', reason: 'noCommits' } : { type: 'rows', rows });
       history.posted = true;
     }
     history.ended = commits.length === 0;
@@ -458,7 +464,7 @@ export class GraphSession {
     }
     while (!history.signal.aborted) {
       if (history.positions.has(hash)) {
-        this.post({ type: 'revealCommit', hash });
+        this.host.post({ type: 'revealCommit', hash });
         return;
       }
       if (history.ended) {
@@ -480,7 +486,7 @@ export class GraphSession {
       const { positions } = history;
       const hit = nearestMatch(positions, run.matches, (from === undefined ? undefined : positions.get(from)) ?? -1, direction);
       if (hit !== undefined) {
-        this.post({ type: 'revealCommit', hash: hit });
+        this.host.post({ type: 'revealCommit', hash: hit });
         return;
       }
       if (history.ended || [...run.matches].every((hash) => positions.has(hash))) {
@@ -491,7 +497,7 @@ export class GraphSession {
         }
         const wrapped = nearestMatch(positions, run.matches, direction === 'next' ? -1 : Infinity, direction);
         if (wrapped !== undefined) {
-          this.post({ type: 'revealCommit', hash: wrapped });
+          this.host.post({ type: 'revealCommit', hash: wrapped });
         }
         return;
       }
@@ -506,7 +512,7 @@ export class GraphSession {
     const signal = AbortSignal.any([this.lifetime.signal, this.searchAbort.signal]);
     const query = parseSearchQuery(text, { matchCase, regex });
     if (query.terms.length === 0) {
-      this.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches: false });
+      this.host.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches: false });
       return;
     }
     let compiled: CompiledSearch;
@@ -531,7 +537,7 @@ export class GraphSession {
       const undrawn = refs.all.filter((ref) => !drawn.some((d) => d.id === ref.id));
       canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
       const colorRefs = resultRefColorer(refs, drawn);
-      this.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
+      this.host.post({ type: 'searchResults', id, rows: [], done: false, canSearchAllBranches });
       await searchHistory(compiled, {
         gitPath,
         repositoryRoot,
@@ -544,7 +550,7 @@ export class GraphSession {
             matches.add(row.hash);
           }
           const results = rows.map((row) => ({ ...row, refs: colorRefs(row.refs) }));
-          this.post({ type: 'searchResults', id, rows: results, done: false, canSearchAllBranches });
+          this.host.post({ type: 'searchResults', id, rows: results, done: false, canSearchAllBranches });
         },
       });
     } catch (error) {
@@ -554,11 +560,11 @@ export class GraphSession {
       this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) }, canSearchAllBranches);
       throw error;
     }
-    this.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches });
+    this.host.post({ type: 'searchResults', id, rows: [], done: true, canSearchAllBranches });
   }
 
   private postSearchError(id: number, error: SearchError, canSearchAllBranches = false): void {
-    this.post({ type: 'searchResults', id, rows: [], done: true, error, canSearchAllBranches });
+    this.host.post({ type: 'searchResults', id, rows: [], done: true, error, canSearchAllBranches });
   }
 }
 

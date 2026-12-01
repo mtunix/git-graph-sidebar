@@ -1,11 +1,12 @@
 import { mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { GraphSession, type FileView } from '../src/core/graphSession';
+import type { FileView, GraphSession } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
 import { GraphColor, PROTOCOL_VERSION, type CommitRef, type HistoryRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
+import { startSession } from './session';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 const nextPage = { type: 'loadNextPage' };
@@ -28,36 +29,7 @@ describe('GraphSession', () => {
   let opened: string[];
 
   function start(pageSize: number, refFilter?: RefFilter): void {
-    messages = [];
-    diffs = [];
-    copied = [];
-    reviews = [];
-    shown = [];
-    opened = [];
-    session = new GraphSession(
-      { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
-      (message) => messages.push(message),
-      (diff) => {
-        diffs.push(diff);
-        return Promise.resolve();
-      },
-      (text) => {
-        copied.push(text);
-        return Promise.resolve();
-      },
-      (review) => {
-        reviews.push(review);
-        return Promise.resolve();
-      },
-      (file) => {
-        shown.push(file);
-        return Promise.resolve();
-      },
-      (url) => {
-        opened.push(url);
-        return Promise.resolve();
-      },
-    );
+    ({ session, messages, diffs, copied, reviews, shown, opened } = startSession({ repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter }));
   }
 
   /** base ← t1 ← t2 on topic and base ← m1 ← m2 on main, committed alternately, then main merges topic. */

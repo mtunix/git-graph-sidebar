@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphSession } from '../src/core/graphSession';
+import type { GraphSession } from '../src/core/graphSession';
 import {
   GraphColor,
   PROTOCOL_VERSION,
@@ -13,6 +13,7 @@ import {
   type SearchResultsMessage,
 } from '../src/protocol';
 import { FIXTURE_EPOCH_SECONDS, FixtureRepo } from './fixture';
+import { startSession } from './session';
 
 type Toggles = Partial<Pick<SearchMessage, 'matchCase' | 'regex' | 'allBranches'>>;
 
@@ -24,23 +25,13 @@ describe('GraphSession search', () => {
   let messages: HostMessage[];
   let lastSearchId = 0;
 
-  /** `onPost` runs after each message is recorded. */
   function start(
     options: { pageSize?: number; refFilter?: RefFilter; gitPath?: string; onPost?: (message: HostMessage) => void } = {},
   ): void {
-    messages = [];
-    session = new GraphSession(
+    ({ session, messages } = startSession(
       { repositoryRoot: repo.path, gitPath: options.gitPath ?? 'git', pageSize: options.pageSize ?? 200, refFilter: options.refFilter },
-      (message) => {
-        messages.push(message);
-        options.onPost?.(message);
-      },
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-    );
+      options.onPost,
+    ));
   }
 
   function searchMessage(text: string, toggles: Toggles = {}): SearchMessage {

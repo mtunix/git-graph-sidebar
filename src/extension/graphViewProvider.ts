@@ -288,22 +288,24 @@ function createSession(
       pageSize: pageSize(),
       refFilter: storedRefFilter(workspaceState, refFilterKey(root)),
     },
-    (message) => {
-      // The view shows git's error; the log keeps it.
-      if (message.type === 'emptyState' && message.reason === 'gitFailed') {
-        log.error(message.message);
-      }
-      void webview.postMessage(message);
-    },
-    // A click keeps focus in the view, like a single click in the built-in trees; a double click pins and focuses.
-    (diff) => openDiff(diff, { preserveFocus: diff.preview }),
-    async (text) => {
-      await vscode.env.clipboard.writeText(text);
-    },
-    (start) => review.start(start),
-    showFile,
-    async (url) => {
-      await vscode.env.openExternal(vscode.Uri.parse(url, true));
+    {
+      post: (message) => {
+        // The view shows git's error; the log keeps it.
+        if (message.type === 'emptyState' && message.reason === 'gitFailed') {
+          log.error(message.message);
+        }
+        void webview.postMessage(message);
+      },
+      // A click keeps focus in the view, like a single click in the built-in trees; a double click pins and focuses.
+      openDiff: (diff) => openDiff(diff, { preserveFocus: diff.preview }),
+      copy: async (text) => {
+        await vscode.env.clipboard.writeText(text);
+      },
+      startReview: (start) => review.start(start),
+      showFile,
+      openExternal: async (url) => {
+        await vscode.env.openExternal(vscode.Uri.parse(url, true));
+      },
     },
   );
   session.showReviewPosition(review.position);
