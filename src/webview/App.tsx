@@ -45,6 +45,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
   const hover = useHover();
   const [reviewFile, setReviewFile] = useState<ReviewFileMessage['file']>();
+  const [commitLinks, setCommitLinks] = useState(false);
 
   const saveState = useCallback(
     (patch: Partial<WebviewState>): void => {
@@ -81,6 +82,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'reviewFile':
           setReviewFile(message.file);
+          break;
+        case 'commitLinks':
+          setCommitLinks(message.available);
           break;
         case 'searchResults':
           setResults((current) => appendSearchResults(current, message));
@@ -222,7 +226,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
               <li
                 class={expanded.has(row.commit.hash) ? 'row expanded' : 'row'}
                 tabIndex={-1}
-                data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash })}
+                data-vscode-context={menuContext({ webviewSection: 'commit', hash: row.commit.hash, ...(commitLinks ? { openOnRemote: true } : {}) })}
                 onClick={() => {
                   toggle(row.commit.hash);
                 }}

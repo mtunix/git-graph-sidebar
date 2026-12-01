@@ -31,6 +31,7 @@ describe('GraphSession search', () => {
       () => Promise.resolve(),
       () => Promise.resolve(),
       () => Promise.resolve(),
+      () => Promise.resolve(),
     );
   }
 

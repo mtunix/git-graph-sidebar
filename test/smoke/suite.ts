@@ -202,6 +202,7 @@ const MENU_ITEMS = `[document, ...[...document.querySelectorAll('*')].flatMap((e
   .flatMap((root) => [...root.querySelectorAll('.monaco-menu .action-menu-item')])`;
 
 const ROW_MENU_LABELS: readonly unknown[] = [
+  'Open Commit on Remote',
   'Copy Commit Hash',
   'Copy Commit Message',
   'Open File at Revision',
@@ -246,6 +247,11 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
     await viewReaches(`${row} !== undefined`, 'commit not listed');
 
     assert.deepEqual(await openRowMenu(row), ['Copy Commit Hash', 'Copy Commit Message']);
+    // Never clicked: it would open a browser.
+    await repo.git('remote', 'add', 'origin', 'https://github.com/owner/repo.git');
+    await vscode.commands.executeCommand('gitGraphSidebar.refresh');
+    await viewReaches(`${row}?.dataset.vscodeContext.includes('openOnRemote')`, 'commit link not offered');
+    assert.deepEqual(await openRowMenu(row), ['Open Commit on Remote', 'Copy Commit Hash', 'Copy Commit Message']);
 
     await evaluateInView(`${row}.click()`);
     const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'menu.txt')";

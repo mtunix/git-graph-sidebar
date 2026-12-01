@@ -184,6 +184,12 @@ export interface CopyPathMessage {
   readonly path: string;
 }
 
+/** Webview → host: open a commit's page on the web UI of the repository's linked remote. */
+export interface OpenCommitOnRemoteMessage {
+  readonly type: 'openCommitOnRemote';
+  readonly hash: string;
+}
+
 /** The search box: its text and toggles. */
 export interface SearchInput {
   readonly text: string;
@@ -221,6 +227,7 @@ export type WebviewMessage =
   | OpenFileMessage
   | RevealFileMessage
   | CopyPathMessage
+  | OpenCommitOnRemoteMessage
   | SearchMessage
   | RefreshMessage
   | RepositoryChangedMessage;
@@ -276,6 +283,12 @@ export interface ReviewFileMessage {
   readonly file?: { readonly hash: string; readonly path: string };
 }
 
+/** Host → webview: whether commits have a page on the linked remote's web UI; sent when that changes, `false` until then. */
+export interface CommitLinksMessage {
+  readonly type: 'commitLinks';
+  readonly available: boolean;
+}
+
 /** A Filter-mode search result: a flat row without lanes. */
 export type SearchResultRow = Pick<CommitRow, 'hash' | 'subject' | 'author' | 'authorDate'>;
 
@@ -291,12 +304,21 @@ export interface SearchResultsMessage {
   readonly error?: SearchError;
 }
 
-export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage | SearchResultsMessage;
+export type HostMessage =
+  | RowsMessage
+  | AppendRowsMessage
+  | CommitFilesMessage
+  | CommitDetailsMessage
+  | SettingsMessage
+  | ReviewFileMessage
+  | CommitLinksMessage
+  | SearchResultsMessage;
 
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
  * menu items whose `when` names its `webviewSection`. */
 export type RowMenuContext =
-  | { readonly webviewSection: 'commit'; readonly hash: string }
+  /** `openOnRemote`: the `when` of Open Commit on Remote. */
+  | { readonly webviewSection: 'commit'; readonly hash: string; readonly openOnRemote?: true }
   | { readonly webviewSection: 'file'; readonly hash: string; readonly path: string };
 
 /** The argument VS Code passes a row menu's command; type only, the session validates hash and path. */
@@ -366,6 +388,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     }
     if (value.type === 'copyMessage' && 'hash' in value && isObjectName(value.hash)) {
       return { type: 'copyMessage', hash: value.hash };
+    }
+    if (value.type === 'openCommitOnRemote' && 'hash' in value && isObjectName(value.hash)) {
+      return { type: 'openCommitOnRemote', hash: value.hash };
     }
     if (
       value.type === 'openDiff' &&

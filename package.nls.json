@@ -17,6 +17,7 @@
   "command.previousChange": "Previous Change",
   "command.copyCommitHash": "Copy Commit Hash",
   "command.copyCommitMessage": "Copy Commit Message",
+  "command.openCommitOnRemote": "Open Commit on Remote",
   "command.openFileAtRevision": "Open File at Revision",
   "command.openCurrentFile": "Open Current File",
   "command.revealFileInExplorer": "Reveal in Explorer",

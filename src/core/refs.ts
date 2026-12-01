@@ -8,7 +8,13 @@ export interface HistoryRef extends Pick<CommitRef, 'id' | 'name'> {
   readonly revision?: string;
 }
 
-/** The repository's refs, and the three Auto draws, resolved like the built-in Git extension's history provider. */
+/** A remote and the URL git fetches it from, `url.<base>.insteadOf` applied. */
+export interface Remote {
+  readonly name: string;
+  readonly fetchUrl: string;
+}
+
+/** The repository's refs and remotes, and the three Auto draws, resolved like the built-in Git extension's history provider. */
 export interface RepositoryRefs {
   /** Branches, remote branches and tags pointing at commits. */
   readonly all: readonly HistoryRef[];
@@ -16,6 +22,10 @@ export interface RepositoryRefs {
   readonly upstream: HistoryRef | undefined;
   /** Remote branch the current branch was created from (`Repository.getBranchBase`), unless it is the upstream. */
   readonly base: HistoryRef | undefined;
+  /** In `git remote` order. */
+  readonly remotes: readonly Remote[];
+  /** `branch.<current>.remote`; `.` for a local upstream, absent on a detached HEAD or a branch without upstream. */
+  readonly upstreamRemote: string | undefined;
 }
 
 const KIND_BY_PREFIX = [
@@ -24,26 +34,32 @@ const KIND_BY_PREFIX = [
   ['refs/tags/', 'tag'],
 ] as const;
 
-const REF_FORMAT = ['%(refname)', '%(objectname)', '%(*objectname)', '%(objecttype)', '%(*objecttype)', '%(upstream)', '%(symref)'];
+const REF_FORMAT = ['%(refname)', '%(objectname)', '%(*objectname)', '%(objecttype)', '%(*objecttype)', '%(upstream)', '%(upstream:remotename)', '%(symref)'];
 
 export async function readRefs(gitPath: string, cwd: string, signal: AbortSignal): Promise<RepositoryRefs> {
   const git = (command: string, ...args: readonly string[]): Promise<string> => runGit(gitPath, cwd, command, args, signal);
-  const [refLines, branch] = await Promise.all([
+  const [refLines, branch, remoteLines] = await Promise.all([
     git('for-each-ref', `--format=${REF_FORMAT.join('%00')}`, 'refs/heads', 'refs/remotes', 'refs/tags'),
     git('branch', '--show-current'),
+    git('remote', '--verbose'),
   ]);
+  const remotes = parseRemotes(remoteLines);
 
   const byId = new Map<string, HistoryRef>();
   const upstreamOf = new Map<string, string>();
+  const upstreamRemoteOf = new Map<string, string>();
   const symrefs = new Map<string, string>();
   for (const line of lines(refLines)) {
-    const [id = '', object = '', peeled = '', type = '', peeledType = '', upstream = '', symref = ''] = line.split('\0');
+    const [id = '', object = '', peeled = '', type = '', peeledType = '', upstream = '', upstreamRemote = '', symref = ''] = line.split('\0');
     const prefix = KIND_BY_PREFIX.find(([p]) => id.startsWith(p));
     if (symref !== '') {
       symrefs.set(id, symref);
     } else if (prefix !== undefined && (peeledType || type) === 'commit') {
       byId.set(id, { id, name: id.slice(prefix[0].length), kind: prefix[1], revision: peeled || object });
       upstreamOf.set(id, upstream);
+      if (upstreamRemote !== '') {
+        upstreamRemoteOf.set(id, upstreamRemote);
+      }
     }
   }
   const remoteBranch = (id: string | undefined): HistoryRef | undefined => {
@@ -57,7 +73,7 @@ export async function readRefs(gitPath: string, cwd: string, signal: AbortSignal
   if (branchName === '') {
     const hash = (await git('rev-parse', 'HEAD')).trim();
     const current: HistoryRef = { id: hash, name: hash, kind: 'commit', revision: hash };
-    return { all: [...byId.values()], current, upstream: undefined, base: undefined };
+    return { all: [...byId.values()], current, upstream: undefined, base: undefined, remotes, upstreamRemote: undefined };
   }
   const currentId = `refs/heads/${branchName}`;
   const current: HistoryRef = { ...(byId.get(currentId) ?? { id: currentId, name: branchName }), kind: 'head' };
@@ -81,12 +97,35 @@ export async function readRefs(gitPath: string, cwd: string, signal: AbortSignal
     if (fromReflog !== undefined) {
       return fromReflog;
     }
-    const remotes = lines(await git('remote'));
-    const remote = remotes.includes('origin') ? 'origin' : remotes[0];
-    return remote === undefined ? undefined : remoteBranch(symrefs.get(`refs/remotes/${remote}/HEAD`));
+    const remote = defaultRemote(remotes);
+    return remote === undefined ? undefined : remoteBranch(symrefs.get(`refs/remotes/${remote.name}/HEAD`));
   };
   const base = current.revision === undefined ? undefined : await branchBase();
-  return { all: [...byId.values()], current, upstream, base: base?.id === upstream?.id ? undefined : base };
+  return {
+    all: [...byId.values()],
+    current,
+    upstream,
+    base: base?.id === upstream?.id ? undefined : base,
+    remotes,
+    upstreamRemote: upstreamRemoteOf.get(currentId),
+  };
+}
+
+/** The remote commits link to: the current branch's upstream remote, else `origin`, else the first remote. */
+export function linkedRemote(refs: RepositoryRefs): Remote | undefined {
+  return refs.remotes.find((remote) => remote.name === refs.upstreamRemote) ?? defaultRemote(refs.remotes);
+}
+
+function defaultRemote(remotes: readonly Remote[]): Remote | undefined {
+  return remotes.find((remote) => remote.name === 'origin') ?? remotes[0];
+}
+
+/** `git remote --verbose` lines: `<name>\t<url> (fetch)`, then `(push)`. */
+function parseRemotes(output: string): Remote[] {
+  return lines(output).flatMap((line) => {
+    const match = /^([^\t]+)\t(.*) \(fetch\)$/.exec(line);
+    return match?.[1] === undefined || match[2] === undefined ? [] : [{ name: match[1], fetchUrl: match[2] }];
+  });
 }
 
 /** The branch or commit `branch` was created from, per its reflog and, when created from HEAD, HEAD's reflog. */

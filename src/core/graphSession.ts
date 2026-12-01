@@ -20,7 +20,8 @@ import { readCommitFiles, type CommitFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
-import { readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { linkedRemote, readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { searchHistory } from './search';
@@ -64,13 +65,16 @@ interface HistoryGraph {
   /** Absent when no ref is drawn. */
   readonly log: GitFieldStream | undefined;
   readonly layout: LaneLayout;
+  /** Absent when the linked remote's host is unknown. */
+  readonly commitUrl: CommitUrl | undefined;
 }
 
 /** Hash, parents, subject, refs, author name, author date; `parseCommits` reads them by position. */
 const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
 
 /** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`,
- * writes the clipboard through `copy`, starts reviews through `startReview`, shows files through `showFile`. */
+ * writes the clipboard through `copy`, starts reviews through `startReview`, shows files through `showFile`, opens web
+ * pages through `openExternal`. */
 export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
@@ -79,6 +83,8 @@ export class GraphSession {
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
+  /** As last posted since the view's `ready`. */
+  private commitLinks = false;
 
   constructor(
     private readonly options: GraphSessionOptions,
@@ -87,6 +93,7 @@ export class GraphSession {
     private readonly copy: (text: string) => Promise<void>,
     private readonly startReview: (review: ReviewStart) => Promise<void>,
     private readonly showFile: (file: FileView) => Promise<void>,
+    private readonly openExternal: (url: string) => Promise<void>,
   ) {
     this.filter = options.refFilter ?? 'auto';
   }
@@ -137,6 +144,7 @@ export class GraphSession {
         if (this.reviewFile.file !== undefined) {
           this.post(this.reviewFile);
         }
+        this.commitLinks = false;
         this.resetHistory();
         await this.loadNextPage();
         return;
@@ -190,6 +198,14 @@ export class GraphSession {
         await this.changeOf(request.hash, request.path);
         await this.copy(request.path);
         return;
+      case 'openCommitOnRemote': {
+        const url = (await this.history?.graph)?.commitUrl?.(request.hash);
+        if (url === undefined) {
+          throw new Error(`No web page for ${request.hash} on the linked remote`);
+        }
+        await this.openExternal(url);
+        return;
+      }
       case 'startReview': {
         const { parent, files } = await this.filesOf(request.hash);
         const effect = start(files.map((f) => f.path), request.path);
@@ -336,7 +352,8 @@ export class GraphSession {
       addOutgoingChanges,
       mergeBase: addIncomingChanges || addOutgoingChanges ? await readMergeBase(gitPath, repositoryRoot, refs, signal) : undefined,
     });
-    return { refs, drawn, log, layout };
+    const remote = linkedRemote(refs);
+    return { refs, drawn, log, layout, commitUrl: remote === undefined ? undefined : commitUrlFor(remote.fetchUrl) };
   }
 
   /** Posts the first page as `rows`, later ones as `appendRows`. */
@@ -376,6 +393,11 @@ export class GraphSession {
           };
       }
     });
+    const commitLinks = graph.commitUrl !== undefined;
+    if (commitLinks !== this.commitLinks) {
+      this.commitLinks = commitLinks;
+      this.post({ type: 'commitLinks', available: commitLinks });
+    }
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
     history.loaded += rows.filter((row) => 'hash' in row).length;

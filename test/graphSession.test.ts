@@ -20,6 +20,7 @@ describe('GraphSession', () => {
   let copied: string[];
   let reviews: ReviewStart[];
   let shown: FileView[];
+  let opened: string[];
 
   function start(pageSize: number, refFilter?: RefFilter): void {
     messages = [];
@@ -27,6 +28,7 @@ describe('GraphSession', () => {
     copied = [];
     reviews = [];
     shown = [];
+    opened = [];
     session = new GraphSession(
       { repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter },
       (message) => messages.push(message),
@@ -44,6 +46,10 @@ describe('GraphSession', () => {
       },
       (file) => {
         shown.push(file);
+        return Promise.resolve();
+      },
+      (url) => {
+        opened.push(url);
         return Promise.resolve();
       },
     );
@@ -590,6 +596,102 @@ describe('GraphSession', () => {
     });
   });
 
+  describe('open on remote', () => {
+    const GITHUB = 'https://github.com/owner/repo.git';
+    const GITLAB = 'git@gitlab.com:group/repo.git';
+    const BITBUCKET = 'git@bitbucket.org:owner/repo.git';
+    let hash: string;
+
+    beforeEach(async () => {
+      hash = await repo.commit('only');
+    });
+
+    function commitLinks(): HostMessage[] {
+      return messages.filter((message) => message.type === 'commitLinks');
+    }
+
+    async function openOnRemote(): Promise<string[]> {
+      start(200);
+      await session.handle(ready);
+      await session.handle({ type: 'openCommitOnRemote', hash });
+      return opened;
+    }
+
+    it('links commits to the remote of the current branch upstream', async () => {
+      await repo.git('remote', 'add', 'origin', GITHUB);
+      await repo.addRemote('fork');
+      await repo.push('fork', 'main', { setUpstream: true });
+      await repo.git('remote', 'set-url', 'fork', GITLAB);
+
+      expect(await openOnRemote()).toEqual([`https://gitlab.com/group/repo/-/commit/${hash}`]);
+      expect(commitLinks()).toEqual([{ type: 'commitLinks', available: true }]);
+    });
+
+    it('links commits to origin when the current branch has no upstream', async () => {
+      await repo.git('remote', 'add', 'alpha', BITBUCKET);
+      await repo.git('remote', 'add', 'origin', GITHUB);
+
+      expect(await openOnRemote()).toEqual([`https://github.com/owner/repo/commit/${hash}`]);
+    });
+
+    it('links commits of a detached HEAD to origin', async () => {
+      await repo.git('remote', 'add', 'origin', GITHUB);
+      await repo.checkout(hash);
+
+      expect(await openOnRemote()).toEqual([`https://github.com/owner/repo/commit/${hash}`]);
+    });
+
+    it('links commits to the first remote, as git lists them, without origin or an upstream', async () => {
+      await repo.git('remote', 'add', 'zeta', GITHUB);
+      await repo.git('remote', 'add', 'alpha', BITBUCKET);
+
+      expect(await openOnRemote()).toEqual([`https://bitbucket.org/owner/repo/commits/${hash}`]);
+    });
+
+    it('applies url.<base>.insteadOf to the remote URL', async () => {
+      await repo.git('config', 'url.git@gitlab.com:.insteadOf', 'work:');
+      await repo.git('remote', 'add', 'origin', 'work:group/repo.git');
+
+      expect(await openOnRemote()).toEqual([`https://gitlab.com/group/repo/-/commit/${hash}`]);
+    });
+
+    it('offers no link for a remote on an unknown host', async () => {
+      await repo.git('remote', 'add', 'origin', 'https://git.example.com/owner/repo.git');
+      start(200);
+      await session.handle(ready);
+
+      await expect(session.handle({ type: 'openCommitOnRemote', hash })).rejects.toThrow(`No web page for ${hash}`);
+      expect([commitLinks(), opened]).toEqual([[], []]);
+    });
+
+    it('tells the view when a reload adds or removes the link', async () => {
+      start(200);
+      await session.handle(ready);
+
+      await repo.git('remote', 'add', 'origin', GITHUB);
+      await session.handle({ type: 'refresh' });
+      await repo.git('remote', 'set-url', 'origin', 'https://git.example.com/owner/repo.git');
+      await session.handle({ type: 'repositoryChanged' });
+
+      expect(commitLinks()).toEqual([
+        { type: 'commitLinks', available: true },
+        { type: 'commitLinks', available: false },
+      ]);
+    });
+
+    it('tells a reloaded view again', async () => {
+      await repo.git('remote', 'add', 'origin', GITHUB);
+      start(200);
+      await session.handle(ready);
+      await session.handle(ready);
+
+      expect(commitLinks()).toEqual([
+        { type: 'commitLinks', available: true },
+        { type: 'commitLinks', available: true },
+      ]);
+    });
+  });
+
   it.each([
     ['a ready from another protocol version', { type: 'ready', protocolVersion: PROTOCOL_VERSION + 1 }],
     ['an unknown message type', { type: 'unknown', protocolVersion: PROTOCOL_VERSION }],
@@ -609,6 +711,7 @@ describe('GraphSession', () => {
     ['a revealFile whose path is not a string', { type: 'revealFile', hash: '0'.repeat(40) }],
     ['a copyPath whose hash is not an object name', { type: 'copyPath', hash: 'HEAD', path: 'a.txt' }],
     ['a copyPath whose path is not a string', { type: 'copyPath', hash: '0'.repeat(40) }],
+    ['an openCommitOnRemote whose hash is not an object name', { type: 'openCommitOnRemote', hash: 'HEAD' }],
     ['a search without a numeric id', { type: 'search', id: '1', text: 'x', matchCase: false, regex: false }],
     ['a search without string text', { type: 'search', id: 1, text: 1, matchCase: false, regex: false }],
     ['a search without a boolean Match Case', { type: 'search', id: 1, text: 'x', matchCase: 'no', regex: false }],
