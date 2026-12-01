@@ -31,6 +31,21 @@ Layers:
 Seam 1 tests drive a graph session through protocol messages against real temp repos; `test/fixture.ts` builds those
 repos with fixed authors and dates.
 
+`media/icon.png` is rendered from `media/icon.svg`:
+`inkscape media/icon.svg --export-type=png --export-filename=media/icon.png -w 256 -h 256`.
+
+## Releasing
+
+Bump `version` in `package.json`, merge, push the tag `v<version>`. `.github/workflows/release.yml` reruns CI, fails
+unless the tag matches `version`, then publishes CI's `.vsix` to both stores. One store failed → rerun the failed jobs.
+
+Repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret     | Store                                   | Token                                                                                                                  |
+| ---------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `VSCE_PAT` | VS Code Marketplace, publisher `mtunix` | Azure DevOps PAT, organisation "All accessible organizations", scope Marketplace → Manage                              |
+| `OVSX_PAT` | Open VSX, namespace `mtunix`            | open-vsx.org access token (needs the Eclipse publisher agreement); once: `npx ovsx create-namespace mtunix -p <token>` |
+
 ## License
 
 GPL-3.0-or-later. `src/extension/vendor/git.d.ts` is VS Code's Git extension API (MIT, notice in

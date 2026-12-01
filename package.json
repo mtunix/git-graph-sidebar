@@ -9,6 +9,20 @@
     "type": "git",
     "url": "https://github.com/mtunix/git-graph-sidebar.git"
   },
+  "icon": "media/icon.png",
+  "categories": [
+    "SCM Providers",
+    "Visualization"
+  ],
+  "keywords": [
+    "git",
+    "graph",
+    "history",
+    "log",
+    "commit",
+    "branch",
+    "sidebar"
+  ],
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -106,6 +120,7 @@
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
+    "ovsx": "^1.4.0",
     "preact": "^11.2.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
