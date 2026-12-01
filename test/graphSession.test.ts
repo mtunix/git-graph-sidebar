@@ -515,6 +515,10 @@ describe('GraphSession', () => {
     ['a copyHash whose hash is not an object name', { type: 'copyHash', hash: 'HEAD' }],
     ['a startReview whose hash is not an object name', { type: 'startReview', hash: 'HEAD' }],
     ['a startReview whose path is not a string', { type: 'startReview', hash: '0'.repeat(40), path: 1 }],
+    ['a search without a numeric id', { type: 'search', id: '1', text: 'x', matchCase: false, regex: false }],
+    ['a search without string text', { type: 'search', id: 1, text: 1, matchCase: false, regex: false }],
+    ['a search without a boolean Match Case', { type: 'search', id: 1, text: 'x', matchCase: 'no', regex: false }],
+    ['a search without a boolean Regex', { type: 'search', id: 1, text: 'x', matchCase: false, regex: null }],
   ])('rejects %s', async (_, message) => {
     await repo.commit('only');
     start(200);

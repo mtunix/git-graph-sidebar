@@ -1,0 +1,63 @@
+import type { SearchResultRow } from '../protocol';
+import { GitFieldStream } from './git';
+import type { SearchCommit } from './searchQuery';
+
+export interface SearchRunOptions {
+  readonly gitPath: string;
+  readonly repositoryRoot: string;
+  /** Revisions whose history is searched; none searches nothing. */
+  readonly revisions: readonly string[];
+  /** Commits read per batch; each batch's matches arrive in one `onMatches`. */
+  readonly batchSize: number;
+  readonly signal: AbortSignal;
+  /** Newest first. */
+  readonly onMatches: (rows: SearchResultRow[]) => void;
+}
+
+/** Hash, subject, body, author, committer, author name, author date; `readRecord` reads them by position. */
+const FIELDS = ['%H', '%s', '%b', '%an <%ae>', '%cn <%ce>', '%an', '%at'];
+
+/**
+ * Streams the revisions' full history through `matches`.
+ * Text matching runs here, not in `git log --grep/--author`, which can't AND "any field" terms.
+ */
+export async function searchHistory(
+  matches: (commit: SearchCommit) => boolean,
+  { gitPath, repositoryRoot, revisions, batchSize, signal, onMatches }: SearchRunOptions,
+): Promise<void> {
+  if (revisions.length === 0) {
+    return;
+  }
+  // Date order, not the graph's topo order, which reads the whole history before printing the first commit.
+  const args = ['-z', `--format=${FIELDS.join('%x00')}`, '--stdin', '--'];
+  const log = new GitFieldStream(gitPath, repositoryRoot, 'log', args, signal, revisions.join('\n'));
+  const batchFields = FIELDS.length * batchSize;
+  for (;;) {
+    const fields = await log.read(batchFields);
+    signal.throwIfAborted();
+    const rows: SearchResultRow[] = [];
+    for (let i = 0; i + FIELDS.length <= fields.length; i += FIELDS.length) {
+      const { commit, row } = readRecord(fields.slice(i, i + FIELDS.length));
+      if (matches(commit)) {
+        rows.push(row);
+      }
+    }
+    if (rows.length > 0) {
+      onMatches(rows);
+    }
+    if (fields.length < batchFields) {
+      return;
+    }
+  }
+}
+
+/** What the query matches, and the row shown when it does. */
+function readRecord([hash = '', subject = '', body = '', author = '', committer = '', authorName = '', authorTime = '']: readonly string[]): {
+  readonly commit: SearchCommit;
+  readonly row: SearchResultRow;
+} {
+  return {
+    commit: { hash, subject, body: body.trimEnd(), author, committer },
+    row: { hash, subject, author: authorName, authorDate: Number(authorTime) * 1000 },
+  };
+}

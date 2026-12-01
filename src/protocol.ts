@@ -156,6 +156,20 @@ export interface StartReviewMessage {
   readonly path?: string;
 }
 
+/** The search box: its text and toggles. */
+export interface SearchInput {
+  readonly text: string;
+  readonly matchCase: boolean;
+  readonly regex: boolean;
+}
+
+/** Webview → host: replaces the running search; text without terms only cancels it. */
+export interface SearchMessage extends SearchInput {
+  readonly type: 'search';
+  /** Echoed in every `searchResults` of this search. */
+  readonly id: number;
+}
+
 export type WebviewMessage =
   | ReadyMessage
   | LoadNextPageMessage
@@ -164,7 +178,8 @@ export type WebviewMessage =
   | SetRefFilterMessage
   | LoadCommitDetailsMessage
   | CopyHashMessage
-  | StartReviewMessage;
+  | StartReviewMessage
+  | SearchMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -204,10 +219,36 @@ export interface ReviewFileMessage {
   readonly file?: { readonly hash: string; readonly path: string };
 }
 
-export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage;
+/** A Filter-mode search result: a flat row without lanes. */
+export type SearchResultRow = Pick<CommitRow, 'hash' | 'subject' | 'author' | 'authorDate'>;
+
+/** Host → webview: matches found since the previous `searchResults` of the same search, newest first. */
+export interface SearchResultsMessage {
+  readonly type: 'searchResults';
+  readonly id: number;
+  readonly rows: readonly SearchResultRow[];
+  readonly done: boolean;
+  readonly error?: string;
+}
+
+export type HostMessage = RowsMessage | AppendRowsMessage | CommitFilesMessage | CommitDetailsMessage | SettingsMessage | ReviewFileMessage | SearchResultsMessage;
 
 /** UI strings the host localises with `vscode.l10n` and embeds in the webview's HTML; `{0}`… are filled in the webview. */
-export const WEBVIEW_STRING_KEYS = ['copyHash', 'committer', 'oneFileChanged', 'filesChanged', 'incomingChanges', 'outgoingChanges'] as const;
+export const WEBVIEW_STRING_KEYS = [
+  'copyHash',
+  'committer',
+  'oneFileChanged',
+  'filesChanged',
+  'incomingChanges',
+  'outgoingChanges',
+  'searchCommits',
+  'matchCase',
+  'useRegularExpression',
+  'searching',
+  'noResults',
+  'oneResult',
+  'results',
+] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 
 /** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
@@ -254,10 +295,26 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
         return { type: 'startReview', hash: value.hash, path: value.path };
       }
     }
+    if (value.type === 'search' && 'id' in value && typeof value.id === 'number' && isSearchInput(value)) {
+      return { type: 'search', id: value.id, text: value.text, matchCase: value.matchCase, regex: value.regex };
+    }
   }
   throw new Error(`Unsupported webview message: ${JSON.stringify(value)}`);
 }
 
 export function isRefFilter(value: unknown): value is RefFilter {
   return value === 'auto' || value === 'all' || (Array.isArray(value) && value.every((ref) => typeof ref === 'string'));
+}
+
+export function isSearchInput(value: unknown): value is SearchInput {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'text' in value &&
+    typeof value.text === 'string' &&
+    'matchCase' in value &&
+    typeof value.matchCase === 'boolean' &&
+    'regex' in value &&
+    typeof value.regex === 'boolean'
+  );
 }

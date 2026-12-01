@@ -1,10 +1,11 @@
-import type { WebviewMessage } from '../protocol';
+import { isSearchInput, type SearchInput, type WebviewMessage } from '../protocol';
 
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
 export interface WebviewState {
   readonly scrollTop: number;
   /** Hashes of expanded commits. */
   readonly expanded: readonly string[];
+  readonly search: SearchInput;
 }
 
 export interface VsCodeApi {
@@ -27,7 +28,9 @@ function isWebviewState(value: unknown): value is WebviewState {
     typeof value.scrollTop === 'number' &&
     'expanded' in value &&
     Array.isArray(value.expanded) &&
-    value.expanded.every((hash) => typeof hash === 'string')
+    value.expanded.every((hash) => typeof hash === 'string') &&
+    'search' in value &&
+    isSearchInput(value.search)
   );
 }
 

@@ -6,6 +6,7 @@ import {
   type HostMessage,
   type RefFilter,
   type ReviewFileMessage,
+  type SearchMessage,
   type WebviewMessage,
 } from '../protocol';
 import { readCommitDetails } from './commitDetails';
@@ -16,6 +17,8 @@ import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { readMergeBase, readRefs, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { toDiffRequest, type DiffRequest } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
+import { searchHistory } from './search';
+import { compileSearchQuery, parseSearchQuery, type SearchCommit } from './searchQuery';
 
 export const DEFAULT_PAGE_SIZE = 200;
 
@@ -56,6 +59,7 @@ export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
   private filter: RefFilter;
+  private searchAbort = new AbortController();
   // Commits are immutable, so a commit's file list never goes stale.
   private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
@@ -160,6 +164,9 @@ export class GraphSession {
         }
         return;
       }
+      case 'search':
+        await this.search(request);
+        return;
     }
   }
 
@@ -199,7 +206,7 @@ export class GraphSession {
     const { gitPath, repositoryRoot } = this.options;
     const refs = await readRefs(gitPath, repositoryRoot, signal);
     const drawn = selectRefs(refs, filter);
-    const revisions = drawn.map((ref) => ref.revision ?? ref.id);
+    const revisions = logRevisions(drawn);
     const log =
       revisions.length === 0
         ? undefined
@@ -278,6 +285,55 @@ export class GraphSession {
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
   }
+
+  /** Streams matches over the drawn refs' full history; resolves silently once superseded. */
+  private async search({ id, text, matchCase, regex }: SearchMessage): Promise<void> {
+    this.searchAbort.abort();
+    this.searchAbort = new AbortController();
+    const signal = AbortSignal.any([this.lifetime.signal, this.searchAbort.signal]);
+    const query = parseSearchQuery(text, { matchCase, regex });
+    if (query.terms.length === 0) {
+      this.post({ type: 'searchResults', id, rows: [], done: true });
+      return;
+    }
+    let matches: (commit: SearchCommit) => boolean;
+    try {
+      matches = compileSearchQuery(query);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) {
+        throw error;
+      }
+      this.post({ type: 'searchResults', id, rows: [], done: true, error: error.message });
+      return;
+    }
+    this.post({ type: 'searchResults', id, rows: [], done: false });
+    const { gitPath, repositoryRoot, pageSize } = this.options;
+    try {
+      const refs = await readRefs(gitPath, repositoryRoot, signal);
+      await searchHistory(matches, {
+        gitPath,
+        repositoryRoot,
+        revisions: logRevisions(selectRefs(refs, this.filter)),
+        batchSize: pageSize,
+        signal,
+        onMatches: (rows) => {
+          this.post({ type: 'searchResults', id, rows, done: false });
+        },
+      });
+    } catch (error) {
+      if (signal.aborted) {
+        return;
+      }
+      this.post({ type: 'searchResults', id, rows: [], done: true, error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    this.post({ type: 'searchResults', id, rows: [], done: true });
+  }
+}
+
+/** What `git log --stdin` reads to walk the history of `drawn`. */
+function logRevisions(drawn: readonly HistoryRef[]): string[] {
+  return drawn.map((ref) => ref.revision ?? ref.id);
 }
 
 /** Upstream `_getGraphColorMap`: current, upstream and base take their ref colours, other drawn refs their lane's. */
