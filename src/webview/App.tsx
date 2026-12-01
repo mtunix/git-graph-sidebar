@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PROTOCOL_VERSION, type CommitRow, type FileChange, type HostMessage } from '../protocol';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
+import { RowRefBadges } from './RefBadges';
 import { flattenRows, type ViewRow } from './rows';
 import { VirtualList } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
@@ -100,6 +101,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           >
             <Graph graph={row.commit.graph} />
             <span class="subject">{row.commit.subject}</span>
+            <RowRefBadges refs={row.commit.refs} />
           </li>
         ) : (
           <FileRow

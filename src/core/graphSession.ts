@@ -1,5 +1,6 @@
-import { parseWebviewMessage, type CommitRow, type HostMessage, type WebviewMessage } from '../protocol';
+import { parseWebviewMessage, type CommitRef, type CommitRow, type GraphColor, type HostMessage, type WebviewMessage } from '../protocol';
 import { readCommitFiles, type CommitFiles } from './commitFiles';
+import { parseDecorations } from './decorations';
 import { GitFieldStream } from './git';
 import { LaneLayout, toRowGraph, type ISCMHistoryItem } from './laneLayout';
 import { toDiffRequest, type DiffRequest } from './revision';
@@ -19,12 +20,14 @@ interface History {
   readonly signal: AbortSignal;
   readonly log: GitFieldStream;
   readonly layout: LaneLayout;
+  /** The layout's `colorMap`. */
+  readonly colorMap: Map<string, GraphColor | undefined>;
   posted: boolean;
   loading: Promise<void> | undefined;
 }
 
-/** Hash, parents, subject; `parseCommits` reads them by position. */
-const LOG_FIELDS = ['%H', '%P', '%s'];
+/** Hash, parents, subject, refs; `parseCommits` reads them by position. */
+const LOG_FIELDS = ['%H', '%P', '%s', '%D'];
 
 /** Git state of one repository, driven by webview messages; answers through `post`, opens diffs through `openDiff`. */
 export class GraphSession {
@@ -114,11 +117,19 @@ export class GraphSession {
     const { gitPath, repositoryRoot } = this.options;
     const abort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
+    const colorMap = new Map<string, GraphColor | undefined>();
     return {
       abort,
       signal,
-      log: new GitFieldStream(gitPath, repositoryRoot, 'log', ['-z', '--topo-order', `--format=${LOG_FIELDS.join('%x00')}`, 'HEAD', '--'], signal),
-      layout: new LaneLayout(),
+      log: new GitFieldStream(
+        gitPath,
+        repositoryRoot,
+        'log',
+        ['-z', '--topo-order', '--decorate=full', `--format=${LOG_FIELDS.join('%x00')}`, 'HEAD', '--'],
+        signal,
+      ),
+      layout: new LaneLayout({ colorMap }),
+      colorMap,
       posted: false,
       loading: undefined,
     };
@@ -139,21 +150,39 @@ export class GraphSession {
     if (signal.aborted) {
       return;
     }
-    const rows = history.layout.append(parseCommits(fields)).map(
-      (viewModel): CommitRow => ({ hash: viewModel.historyItem.id, subject: viewModel.historyItem.subject, graph: toRowGraph(viewModel) }),
+    const commits = parseCommits(fields);
+    // TODO(#6): build colorMap and pass current, upstream and base refs from the ref filter, as upstream
+    // `_getGraphColorMap`; until then every ref is drawn and takes its commit's colour.
+    for (const ref of commits.flatMap((commit) => commit.references)) {
+      if (!history.colorMap.has(ref.id)) {
+        history.colorMap.set(ref.id, undefined);
+      }
+    }
+    const rows = history.layout.append(commits).map(
+      (viewModel): CommitRow => ({
+        hash: viewModel.historyItem.id,
+        subject: viewModel.historyItem.subject,
+        graph: toRowGraph(viewModel),
+        refs: viewModel.historyItem.references,
+      }),
     );
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
   }
 }
 
-type Commit = ISCMHistoryItem & { readonly subject: string };
+type Commit = ISCMHistoryItem & { readonly subject: string; readonly references: readonly CommitRef[] };
 
 function parseCommits(fields: readonly string[]): Commit[] {
   const commits: Commit[] = [];
   for (let i = 0; i + LOG_FIELDS.length <= fields.length; i += LOG_FIELDS.length) {
     const parents = fields[i + 1] ?? '';
-    commits.push({ id: fields[i] ?? '', parentIds: parents === '' ? [] : parents.split(' '), subject: fields[i + 2] ?? '' });
+    commits.push({
+      id: fields[i] ?? '',
+      parentIds: parents === '' ? [] : parents.split(' '),
+      subject: fields[i + 2] ?? '',
+      references: parseDecorations(fields[i + 3] ?? ''),
+    });
   }
   return commits;
 }

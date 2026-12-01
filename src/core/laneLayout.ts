@@ -5,7 +5,6 @@
 
 // Ported from microsoft/vscode 1.148.0, src/vs/workbench/contrib/scm/browser/scmHistory.ts and
 // src/vs/workbench/contrib/scm/common/history.ts. Keep identifiers as upstream to ease later syncs.
-// Not ported yet (#4): reference colours and sorting (`compareHistoryItemRefs`) of toISCMHistoryItemViewModelArray.
 
 import { GraphColor, type GraphCurve, type RowGraph } from '../protocol';
 
@@ -16,6 +15,7 @@ export interface ISCMHistoryItemRef {
   readonly id: string;
   readonly name: string;
   readonly revision?: string;
+  readonly color?: GraphColor | undefined;
 }
 
 export interface ISCMHistoryItem {
@@ -75,6 +75,8 @@ function getLabelColorIdentifier(
 export interface LaneLayoutOptions {
   readonly colorMap?: ReadonlyMap<string, GraphColor | undefined>;
   readonly currentHistoryItemRef?: ISCMHistoryItemRef | undefined;
+  readonly currentHistoryItemRemoteRef?: ISCMHistoryItemRef | undefined;
+  readonly currentHistoryItemBaseRef?: ISCMHistoryItemRef | undefined;
   /**
    * Colours a merged-in lane by its parent's refs. Resolve from the repository's refs, not from loaded commits: the
    * parent may sit on a later page, and a miss there makes a page split change colours.
@@ -91,7 +93,13 @@ export class LaneLayout {
 
   /** `historyItems` continue the previous append in topological order, newest first. */
   append<T extends ISCMHistoryItem>(historyItems: readonly T[]): ISCMHistoryItemViewModel<T>[] {
-    const { colorMap = new Map<string, GraphColor | undefined>(), currentHistoryItemRef, findHistoryItem } = this.options;
+    const {
+      colorMap = new Map<string, GraphColor | undefined>(),
+      currentHistoryItemRef,
+      currentHistoryItemRemoteRef,
+      currentHistoryItemBaseRef,
+      findHistoryItem,
+    } = this.options;
     const viewModels: ISCMHistoryItemViewModel<T>[] = [];
 
     for (const historyItem of historyItems) {
@@ -147,7 +155,29 @@ export class LaneLayout {
         });
       }
 
-      viewModels.push({ historyItem, kind, inputSwimlanes, outputSwimlanes });
+      // Add colors to references
+      const references = (historyItem.references ?? []).map((ref) => {
+        let color = colorMap.get(ref.id);
+        if (colorMap.has(ref.id) && color === undefined) {
+          // Find the history item in the input swimlanes
+          const inputIndex = inputSwimlanes.findIndex((node) => node.id === historyItem.id);
+
+          // Circle index - use the input swimlane index if present, otherwise add it to the end
+          const circleIndex = inputIndex !== -1 ? inputIndex : inputSwimlanes.length;
+
+          // Circle color - use the output swimlane color if present, otherwise the input swimlane color
+          color = outputSwimlanes[circleIndex]?.color ?? inputSwimlanes[circleIndex]?.color ?? historyItemRefColor;
+        }
+
+        return color === undefined ? ref : { ...ref, color };
+      });
+
+      // Sort references
+      references.sort((ref1, ref2) =>
+        compareHistoryItemRefs(ref1, ref2, currentHistoryItemRef, currentHistoryItemRemoteRef, currentHistoryItemBaseRef),
+      );
+
+      viewModels.push({ historyItem: { ...historyItem, references }, kind, inputSwimlanes, outputSwimlanes });
       this.swimlanes = outputSwimlanes;
     }
 
@@ -160,7 +190,7 @@ export function toISCMHistoryItemViewModelArray(
   colorMap = new Map<string, GraphColor | undefined>(),
   currentHistoryItemRef?: ISCMHistoryItemRef,
   currentHistoryItemRemoteRef?: ISCMHistoryItemRef,
-  _currentHistoryItemBaseRef?: ISCMHistoryItemRef,
+  currentHistoryItemBaseRef?: ISCMHistoryItemRef,
   addIncomingChanges?: boolean,
   addOutgoingChanges?: boolean,
   mergeBase?: string,
@@ -169,6 +199,8 @@ export function toISCMHistoryItemViewModelArray(
   const viewModels = new LaneLayout({
     colorMap,
     currentHistoryItemRef,
+    currentHistoryItemRemoteRef,
+    currentHistoryItemBaseRef,
     findHistoryItem: (id) => historyItemsById.get(id),
   }).append(historyItems);
 
@@ -274,6 +306,34 @@ function addIncomingOutgoingChangesHistoryItems(
       }
     }
   }
+}
+
+export function compareHistoryItemRefs(
+  ref1: ISCMHistoryItemRef,
+  ref2: ISCMHistoryItemRef,
+  currentHistoryItemRef?: ISCMHistoryItemRef,
+  currentHistoryItemRemoteRef?: ISCMHistoryItemRef,
+  currentHistoryItemBaseRef?: ISCMHistoryItemRef,
+): number {
+  const getHistoryItemRefOrder = (ref: ISCMHistoryItemRef): number => {
+    if (ref.id === currentHistoryItemRef?.id) {
+      return 1;
+    } else if (ref.id === currentHistoryItemRemoteRef?.id) {
+      return 2;
+    } else if (ref.id === currentHistoryItemBaseRef?.id) {
+      return 3;
+    } else if (ref.color !== undefined) {
+      return 4;
+    }
+
+    return 99;
+  };
+
+  // Assign order (current > remote > base > color)
+  const ref1Order = getHistoryItemRefOrder(ref1);
+  const ref2Order = getHistoryItemRefOrder(ref2);
+
+  return ref1Order - ref2Order;
 }
 
 /** The SVG paths and node of `renderSCMHistoryItemGraph`, as data. */

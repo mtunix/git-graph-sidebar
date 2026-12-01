@@ -49,5 +49,6 @@ Repository secrets (Settings → Secrets and variables → Actions):
 ## License
 
 GPL-3.0-or-later. `src/extension/vendor/git.d.ts` is VS Code's Git extension API (MIT, notice in
-`src/extension/vendor/LICENSE.txt`). The lane graph is ported from VS Code's Source Control Graph (MIT); ported files
-and licence in [ThirdPartyNotices.txt](ThirdPartyNotices.txt).
+`src/extension/vendor/LICENSE.txt`). The lane graph and ref badges are ported from VS Code's Source Control Graph (MIT);
+icons are bundled from `@vscode/codicons` (CC BY 4.0). Ported files and licences in
+[ThirdPartyNotices.txt](ThirdPartyNotices.txt).

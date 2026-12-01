@@ -4,11 +4,13 @@ header.
 --------------------------------------------------------------------------------
 microsoft/vscode 1.148.0 - https://github.com/microsoft/vscode
 
-The Source Control Graph's lane layout, lane drawing and layout unit tests:
+The Source Control Graph's lane layout, lane drawing, ref badges and layout unit tests:
 - src/core/laneLayout.ts from src/vs/workbench/contrib/scm/browser/scmHistory.ts and
   src/vs/workbench/contrib/scm/common/history.ts
-- src/webview/Graph.tsx and the graph rules in src/webview/style.css from
+- src/core/decorations.ts from extensions/git/src/historyProvider.ts
+- src/webview/Graph.tsx and the graph and badge rules in src/webview/style.css from
   src/vs/workbench/contrib/scm/browser/scmHistory.ts and src/vs/workbench/contrib/scm/browser/media/scm.css
+- src/webview/rowBadges.ts from src/vs/workbench/contrib/scm/browser/scmHistoryViewPane.ts
 - test/laneLayout.test.ts from src/vs/workbench/contrib/scm/test/browser/scmHistory.test.ts
 
 MIT License
@@ -32,3 +34,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+microsoft/vscode-codicons (@vscode/codicons) - https://github.com/microsoft/vscode-codicons
+
+dist/codicon-*.ttf and the codicon rules in dist/webview.css are bundled from @vscode/codicons.
+Copyright (c) Microsoft Corporation. Icons licensed under Creative Commons Attribution 4.0 International
+(https://creativecommons.org/licenses/by/4.0/); code under the MIT License above.
