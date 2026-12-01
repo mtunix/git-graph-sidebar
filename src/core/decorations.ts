@@ -7,13 +7,10 @@
 // (_resolveHistoryItemRefs, compareSourceControlHistoryItemRef).
 
 import type { CommitRef } from '../protocol';
+import { shortRef } from './refs';
 
-const DECORATIONS: readonly [prefix: string, idStart: number, kind: CommitRef['kind']][] = [
-  ['HEAD -> refs/heads/', 'HEAD -> '.length, 'head'],
-  ['refs/heads/', 0, 'branch'],
-  ['refs/remotes/', 0, 'remote'],
-  ['tag: refs/tags/', 'tag: '.length, 'tag'],
-];
+const HEAD_PREFIX = 'HEAD -> ';
+const TAG_PREFIX = 'tag: ';
 
 const KIND_ORDER: Record<CommitRef['kind'], number> = { head: 1, branch: 1, remote: 2, tag: 3 };
 
@@ -22,13 +19,14 @@ export function parseDecorations(decorations: string): CommitRef[] {
   const refs: CommitRef[] = [];
   // Ref names may contain commas but never spaces.
   for (const decoration of decorations === '' ? [] : decorations.split(', ')) {
-    const match = DECORATIONS.find(([prefix]) => decoration.startsWith(prefix));
+    const head = decoration.startsWith(HEAD_PREFIX);
+    const id = head ? decoration.slice(HEAD_PREFIX.length) : decoration.startsWith(TAG_PREFIX) ? decoration.slice(TAG_PREFIX.length) : decoration;
+    const ref = shortRef(id);
     // A remote's HEAD is a symbolic ref; remote names may contain slashes.
-    if (match === undefined || (match[2] === 'remote' && decoration.endsWith('/HEAD'))) {
+    if (ref === undefined || (ref.kind === 'remote' && id.endsWith('/HEAD'))) {
       continue;
     }
-    const [prefix, idStart, kind] = match;
-    refs.push({ id: decoration.slice(idStart), name: decoration.slice(prefix.length), kind });
+    refs.push({ id, name: ref.name, kind: head ? 'head' : ref.kind });
   }
   return refs.sort((ref1, ref2) => KIND_ORDER[ref1.kind] - KIND_ORDER[ref2.kind] || ref1.name.localeCompare(ref2.name));
 }

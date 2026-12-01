@@ -24,7 +24,7 @@ import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
 import { appendSearchResults, type SearchResults } from './searchResults';
-import { treeKeyAction } from './treeKeys';
+import { hasModifier, treeKeyAction } from './treeKeys';
 import { VirtualList, virtualRowId } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
 
@@ -228,7 +228,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   // Anywhere in the view: in the search box, or on a result being reviewed.
   const clearSearchOnEscape = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && search.text !== '') {
+    if (event.key === 'Escape' && !hasModifier(event) && search.text !== '') {
       changeSearch({ ...search, text: '' });
     }
   };

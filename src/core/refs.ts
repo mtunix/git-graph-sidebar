@@ -34,6 +34,12 @@ const KIND_BY_PREFIX = [
   ['refs/tags/', 'tag'],
 ] as const;
 
+/** A branch's, remote branch's or tag's kind and name as badges show it, from its full name. */
+export function shortRef(id: string): { readonly kind: (typeof KIND_BY_PREFIX)[number][1]; readonly name: string } | undefined {
+  const prefix = KIND_BY_PREFIX.find(([p]) => id.startsWith(p));
+  return prefix === undefined ? undefined : { kind: prefix[1], name: id.slice(prefix[0].length) };
+}
+
 const REF_FORMAT = ['%(refname)', '%(objectname)', '%(*objectname)', '%(objecttype)', '%(*objecttype)', '%(upstream)', '%(upstream:remotename)', '%(symref)'];
 
 export async function readRefs(gitPath: string, cwd: string, signal: AbortSignal): Promise<RepositoryRefs> {
@@ -51,11 +57,11 @@ export async function readRefs(gitPath: string, cwd: string, signal: AbortSignal
   const symrefs = new Map<string, string>();
   for (const line of lines(refLines)) {
     const [id = '', object = '', peeled = '', type = '', peeledType = '', upstream = '', upstreamRemote = '', symref = ''] = line.split('\0');
-    const prefix = KIND_BY_PREFIX.find(([p]) => id.startsWith(p));
+    const short = shortRef(id);
     if (symref !== '') {
       symrefs.set(id, symref);
-    } else if (prefix !== undefined && (peeledType || type) === 'commit') {
-      byId.set(id, { id, name: id.slice(prefix[0].length), kind: prefix[1], revision: peeled || object });
+    } else if (short !== undefined && (peeledType || type) === 'commit') {
+      byId.set(id, { id, ...short, revision: peeled || object });
       upstreamOf.set(id, upstream);
       if (upstreamRemote !== '') {
         upstreamRemoteOf.set(id, upstreamRemote);

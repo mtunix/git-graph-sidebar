@@ -8,6 +8,11 @@ export interface KeyInput {
   readonly metaKey: boolean;
 }
 
+/** Shift, Ctrl, Alt or Meta is held. */
+export function hasModifier({ shiftKey, ctrlKey, altKey, metaKey }: Omit<KeyInput, 'key'>): boolean {
+  return shiftKey || ctrlKey || altKey || metaKey;
+}
+
 /** What a key press on the tree does; indices are into the flat row list. */
 export type TreeAction =
   | { readonly kind: 'focus'; readonly index: number }
@@ -17,14 +22,15 @@ export type TreeAction =
 
 /** VS Code's tree keys for the row at `focused` (-1: none); modified keys are left to VS Code's keybindings. */
 export function treeKeyAction(
-  { key, shiftKey, ctrlKey, altKey, metaKey }: KeyInput,
+  input: KeyInput,
   rows: readonly ViewRow<ListedCommit>[],
   focused: number,
   expanded: ReadonlySet<string>,
 ): TreeAction | undefined {
-  if (shiftKey || ctrlKey || altKey || metaKey || rows.length === 0) {
+  if (hasModifier(input) || rows.length === 0) {
     return undefined;
   }
+  const { key } = input;
   const row = rows[focused];
   switch (key) {
     case 'ArrowDown':

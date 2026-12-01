@@ -1,5 +1,5 @@
 import type { CommitDetails, FileChange, Signature } from '../protocol';
-import { runGit } from './git';
+import { epochMilliseconds, runGit } from './git';
 
 /** Author, committer, raw message; `readCommitDetails` reads them by position. */
 const FIELDS = ['%an', '%ae', '%at', '%cn', '%ce', '%ct', '%B'];
@@ -15,8 +15,8 @@ export async function readCommitDetails(
   const output = await runGit(gitPath, cwd, 'log', ['--max-count=1', `--format=${FIELDS.join('%x00')}`, hash, '--'], signal);
   const [authorName = '', authorEmail = '', authorDate, committerName = '', committerEmail = '', committerDate, message = ''] =
     output.split('\0');
-  const author: Signature = { name: authorName, email: authorEmail, date: Number(authorDate) * 1000 };
-  const committer: Signature = { name: committerName, email: committerEmail, date: Number(committerDate) * 1000 };
+  const author: Signature = { name: authorName, email: authorEmail, date: epochMilliseconds(authorDate) };
+  const committer: Signature = { name: committerName, email: committerEmail, date: epochMilliseconds(committerDate) };
   const stats = {
     files: files.length,
     added: files.reduce((sum, file) => sum + (file.lines?.added ?? 0), 0),

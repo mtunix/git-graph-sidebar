@@ -4,6 +4,7 @@ import type { SearchInput } from '../protocol';
 import { formatNumber, strings } from './l10n';
 import { recallSearch, type Recall } from './searchRecall';
 import { describeSearchResults, type SearchResults } from './searchResults';
+import { hasModifier } from './treeKeys';
 import type { SearchMode } from './searchInput';
 
 interface SearchBoxProps {
@@ -38,7 +39,7 @@ export function SearchBox({ input, results, history, onInput, mode, onModeChange
   }, []);
 
   const recallOnArrow = (event: KeyboardEvent): void => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    if (hasModifier(event)) {
       return;
     }
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
