@@ -1,6 +1,7 @@
 import type { CSSProperties, HTMLAttributes, JSX, LiHTMLAttributes } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  isHostMessage,
   PROTOCOL_VERSION,
   type ChangesRow,
   type CommitDetails,
@@ -9,7 +10,6 @@ import {
   type FileChange,
   type FileLayout,
   type HistoryRow,
-  type HostMessage,
   type ReviewFileMessage,
   type RowMenuContext,
   type SearchInput,
@@ -79,8 +79,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   );
 
   useEffect(() => {
-    // Only the extension host posts to the webview, and it sends HostMessage.
-    const onMessage = ({ data: message }: MessageEvent<HostMessage>): void => {
+    const onMessage = ({ data: message }: MessageEvent<unknown>): void => {
+      if (!isHostMessage(message)) {
+        return;
+      }
       switch (message.type) {
         case 'rows':
           if (rowsArrived.current) {
