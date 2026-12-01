@@ -193,6 +193,13 @@ export async function gitApi(): Promise<API> {
   return (await gitExtension()).getAPI(1);
 }
 
+/** Whether built-in Git has `root` open: the repositories the user opened and trusts. Waits for the initial scan, so diff
+ * tabs restored on startup still resolve. */
+export async function isOpenRepository(git: API, root: string): Promise<boolean> {
+  await whenInitialized(git);
+  return git.repositories.some((repository) => repository.rootUri.fsPath === root);
+}
+
 /** Built-in Git's repository list is incomplete until its initial scan ends. */
 export async function whenInitialized(git: API): Promise<void> {
   if (git.state === 'uninitialized') {

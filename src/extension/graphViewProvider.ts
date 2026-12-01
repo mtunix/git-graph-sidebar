@@ -1,8 +1,7 @@
-import { posix } from 'node:path';
 import * as vscode from 'vscode';
 import { DEFAULT_PAGE_SIZE, GraphSession, type FileView } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
-import { shortHash, toRevisionUri, type DiffRequest } from '../core/revision';
+import { toRevisionUri } from '../core/revision';
 import { rememberSearch, searchHistoryOf } from '../core/searchHistory';
 import {
   fileLayoutOf,
@@ -23,6 +22,7 @@ import {
   type ShowHoverMessage,
   type WebviewMessage,
 } from '../protocol';
+import { openDiff } from './openDiff';
 import { pickRefFilter } from './refFilterPicker';
 import type { Repositories } from './repositories';
 import type { ReviewController } from './reviewController';
@@ -386,13 +386,6 @@ function storedRefFilter(workspaceState: vscode.Memento, key: string): RefFilter
 function pageSize(): number {
   const value = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('pageSize');
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_PAGE_SIZE;
-}
-
-/** `options.selection` places the cursor in the modified side. */
-export async function openDiff({ commit, left, right, preview }: DiffRequest, options: Omit<vscode.TextDocumentShowOptions, 'preview'> = {}): Promise<void> {
-  const title = vscode.l10n.t('{0} ({1})', posix.basename(right.path), shortHash(commit));
-  const showOptions: vscode.TextDocumentShowOptions = { ...options, preview };
-  await vscode.commands.executeCommand('vscode.diff', vscode.Uri.from(toRevisionUri(left)), vscode.Uri.from(toRevisionUri(right)), title, showOptions);
 }
 
 /** `repositoryRoot` keys the webview state to the repository; absent while none is shown. */

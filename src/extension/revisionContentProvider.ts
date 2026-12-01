@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import { fromRevisionUri, readRevision } from '../core/revision';
-import { gitApi, whenInitialized } from './repositories';
-import type { API } from './vendor/git';
+import { gitApi, isOpenRepository } from './repositories';
 
 /** Serves revision URIs read-only; content providers have no write path. */
 export class RevisionContentProvider implements vscode.TextDocumentContentProvider {
@@ -12,7 +11,7 @@ export class RevisionContentProvider implements vscode.TextDocumentContentProvid
     }
     const git = await gitApi();
     // Any link can carry this scheme; built-in Git's repositories are the ones the user opened and trusts.
-    if (!(await openRepositoryRoots(git)).includes(file.repositoryRoot)) {
+    if (!(await isOpenRepository(git, file.repositoryRoot))) {
       throw new Error(`Not a repository open in Git: ${file.repositoryRoot}`);
     }
     const abort = new AbortController();
@@ -26,10 +25,4 @@ export class RevisionContentProvider implements vscode.TextDocumentContentProvid
       cancellation.dispose();
     }
   }
-}
-
-/** Waits for built-in Git's initial repository scan, so diff tabs restored on startup still resolve. */
-export async function openRepositoryRoots(git: API): Promise<string[]> {
-  await whenInitialized(git);
-  return git.repositories.map((repository) => repository.rootUri.fsPath);
 }
