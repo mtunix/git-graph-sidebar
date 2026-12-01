@@ -101,6 +101,18 @@
         "icon": "$(git-branch)"
       },
       {
+        "command": "gitGraphSidebar.fetch",
+        "title": "%command.fetch%",
+        "category": "%command.category%",
+        "icon": "$(git-fetch)"
+      },
+      {
+        "command": "gitGraphSidebar.refresh",
+        "title": "%command.refresh%",
+        "category": "%command.category%",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "gitGraphSidebar.nextChange",
         "title": "%command.nextChange%",
         "category": "%command.category%",
@@ -118,7 +130,17 @@
         {
           "command": "gitGraphSidebar.selectRefFilter",
           "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitGraphSidebar.fetch",
+          "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
+          "group": "navigation@2"
+        },
+        {
+          "command": "gitGraphSidebar.refresh",
+          "when": "view == gitGraphSidebar.graph || view == gitGraphSidebar.activityBarGraph",
+          "group": "navigation@3"
         }
       ],
       "editor/title": [
@@ -136,6 +158,14 @@
       "commandPalette": [
         {
           "command": "gitGraphSidebar.selectRefFilter",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.fetch",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.refresh",
           "when": "false"
         },
         {

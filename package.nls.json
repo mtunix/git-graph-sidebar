@@ -9,6 +9,8 @@
   "config.location.activityBar": "In its own Activity Bar container, using the full sidebar height.",
   "command.category": "Git Graph Sidebar",
   "command.selectRefFilter": "Ref Filter",
+  "command.fetch": "Fetch",
+  "command.refresh": "Refresh",
   "command.nextChange": "Next Change",
   "command.previousChange": "Previous Change"
 }

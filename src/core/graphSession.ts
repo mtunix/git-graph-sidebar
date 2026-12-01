@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   GraphColor,
   parseWebviewMessage,
@@ -36,7 +37,11 @@ interface History {
   /** Aborted by a reset or by dispose. */
   readonly signal: AbortSignal;
   readonly graph: Promise<HistoryGraph>;
+  /** Commits in the first page; later pages hold the page size. */
+  readonly firstPage: number;
   posted: boolean;
+  /** Commits posted so far. */
+  loaded: number;
   loading: Promise<void> | undefined;
 }
 
@@ -131,6 +136,12 @@ export class GraphSession {
         this.resetHistory();
         await this.loadNextPage();
         return;
+      case 'refresh':
+        await this.reload();
+        return;
+      case 'repositoryChanged':
+        await this.reloadIfRefsMoved();
+        return;
       case 'expandCommit': {
         const { files } = await this.filesOf(request.hash);
         this.post({ type: 'commitFiles', hash: request.hash, files });
@@ -181,6 +192,43 @@ export class GraphSession {
     return files;
   }
 
+  /** Commit, checkout, fetch, pull and rebase all move a ref; built-in Git also reports changes that move none. */
+  private async reloadIfRefsMoved(): Promise<void> {
+    const history = this.history;
+    if (history === undefined) {
+      return;
+    }
+    let shown: RepositoryRefs | undefined;
+    let current: RepositoryRefs;
+    try {
+      [shown, current] = await Promise.all([
+        history.graph.then(
+          (graph) => graph.refs,
+          () => undefined,
+        ),
+        readRefs(this.options.gitPath, this.options.repositoryRoot, history.signal),
+      ]);
+    } catch (error) {
+      if (history.signal.aborted) {
+        return;
+      }
+      throw error;
+    }
+    if (isDeepStrictEqual(shown, current)) {
+      return;
+    }
+    await this.reload();
+  }
+
+  /** Starts over with as many commits as were loaded, so the view keeps its scroll position. */
+  private async reload(): Promise<void> {
+    // A history that has not posted yet is itself a reload of `firstPage` commits.
+    const depth = this.history === undefined ? 0 : Math.max(this.history.loaded, this.history.firstPage);
+    this.resetHistory();
+    this.history = this.openHistory(Math.max(depth, this.options.pageSize));
+    await this.loadNextPage();
+  }
+
   /** Cancels loading; the next page starts over from the newest commit. */
   private resetHistory(): void {
     this.history?.abort.abort();
@@ -196,10 +244,10 @@ export class GraphSession {
     return history.loading;
   }
 
-  private openHistory(): History {
+  private openHistory(firstPage = this.options.pageSize): History {
     const abort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
-    return { abort, signal, graph: this.openGraph(this.filter, signal), posted: false, loading: undefined };
+    return { abort, signal, graph: this.openGraph(this.filter, signal), firstPage, posted: false, loaded: 0, loading: undefined };
   }
 
   private async openGraph(filter: RefFilter, signal: AbortSignal): Promise<HistoryGraph> {
@@ -253,7 +301,8 @@ export class GraphSession {
     let fields: string[];
     try {
       graph = await history.graph;
-      fields = (await graph.log?.read(LOG_FIELDS.length * this.options.pageSize)) ?? [];
+      const commits = history.posted ? this.options.pageSize : history.firstPage;
+      fields = (await graph.log?.read(LOG_FIELDS.length * commits)) ?? [];
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -284,6 +333,7 @@ export class GraphSession {
     });
     this.post({ type: history.posted ? 'appendRows' : 'rows', rows });
     history.posted = true;
+    history.loaded += rows.filter((row) => 'hash' in row).length;
   }
 
   /** Streams matches over the drawn refs' full history; resolves silently once superseded. */
