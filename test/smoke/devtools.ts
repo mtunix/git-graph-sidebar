@@ -97,6 +97,11 @@ export async function pressKey(key: string, code: string, keyCode: number, modif
   ]);
 }
 
+/** Raises the workbench window; the window manager may open a new window without the focus, behind the active one. */
+export async function bringWindowToFront(): Promise<void> {
+  await send([{ method: 'Page.bringToFront', params: {} }]);
+}
+
 /** A left click at workbench window coordinates, as the mouse would send it. */
 export async function clickAt(x: number, y: number): Promise<void> {
   const event = { x, y, button: 'left', clickCount: 1 };
