@@ -1728,6 +1728,26 @@ describe('GraphSession', () => {
         expect(messages.filter((message) => message.type === 'commitFiles')).toEqual([]);
       });
 
+      it('drops a range asked for while a reload replaces the history reading its refs', async () => {
+        const reloading = session.refresh();
+        const expanding = session.handle({ type: 'expandCommit', direction: 'outgoing' });
+        const replacing = session.refresh();
+
+        await expect(expanding).resolves.toBeUndefined();
+        await Promise.all([reloading, replacing]);
+        expect(messages.filter((message) => message.type === 'commitFiles')).toEqual([]);
+      });
+
+      it('drops a range asked for while git fails the history, which the view shows failed', async () => {
+        session.dispose();
+        ({ session, messages } = startSession({ repositoryRoot: repo.path, gitPath: join(repo.path, 'no-git'), pageSize: 200 }));
+        const loading = session.handle(ready);
+
+        await expect(session.handle({ type: 'expandCommit', direction: 'outgoing' })).resolves.toBeUndefined();
+        await loading;
+        expect(messages.map((message) => message.type)).toEqual(['emptyState']);
+      });
+
       it('diffs a file of a range between the merge base and the tip, naming the range on the right', async () => {
         await session.handle({ type: 'openDiff', direction: 'incoming', path: 'new.txt', preview: true });
 
