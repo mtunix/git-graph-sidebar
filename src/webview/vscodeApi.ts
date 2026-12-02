@@ -7,6 +7,8 @@ export interface WebviewState {
   readonly scrollTop: number;
   /** Hashes of expanded commits. */
   readonly expanded: readonly string[];
+  /** Expanded merges compared with a parent other than their first. */
+  readonly chosenParents?: readonly (readonly [hash: string, parent: string])[];
   readonly search: SearchInput;
   /** Absent: Filter. */
   readonly searchMode?: SearchMode;
@@ -37,9 +39,14 @@ function isWebviewState(value: unknown): value is WebviewState {
     value.expanded.every((hash) => typeof hash === 'string') &&
     'search' in value &&
     isSearchInput(value.search) &&
+    (!('chosenParents' in value) || (Array.isArray(value.chosenParents) && value.chosenParents.every(isHashPair))) &&
     (!('searchMode' in value) || value.searchMode === 'filter' || value.searchMode === 'highlight') &&
     (!('preSearchScrollTop' in value) || value.preSearchScrollTop === undefined || typeof value.preSearchScrollTop === 'number')
   );
+}
+
+function isHashPair(value: unknown): value is readonly [string, string] {
+  return Array.isArray(value) && value.length === 2 && value.every((hash) => typeof hash === 'string');
 }
 
 /** The repository the host rendered the page for; absent while it shows none. */

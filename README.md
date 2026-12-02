@@ -14,7 +14,7 @@ Still read-only. It won't rebase anything behind your back.
 - **Commit details**: hover a row (or `Ctrl+K Ctrl+I`) for author, committer, date and full message; expand it for the
   changed files, as a list or a tree.
 - **Diffs**: click a file to open it against its parent. `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) step through
-  every change in the commit, across files.
+  every change in the commit, across files. An expanded merge picks the parent its files, diffs and steps compare with.
 - **Ref filter**: draw only the current branch, its upstream and base (Auto), every ref (All), or the branches and tags
   you pick.
 - **Search** commits by hash, message, author or committer, with match case and regular expressions.

@@ -16,7 +16,7 @@ describe('readChangeLines', () => {
   });
 
   async function changeLines(hash: string, path: string): Promise<readonly number[]> {
-    const comparison = await readCommitFiles('git', repo.path, hash, abort.signal);
+    const comparison = await readCommitFiles('git', repo.path, hash, undefined, abort.signal);
     const file = comparison.files.find((f) => f.path === path);
     if (file === undefined) {
       throw new Error(`${path} not changed`);

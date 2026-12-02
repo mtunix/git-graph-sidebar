@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { readChangeLines } from '../core/changeLines';
-import { readCommitFiles, readComparedFiles, type ComparedFiles } from '../core/commitFiles';
-import { fromRevisionUri, REVISION_SCHEME, shortHash, toDiffRequest, toRevisionUri, type Comparison, type RevisionFile } from '../core/revision';
+import { readShownFiles, type ComparedFiles } from '../core/commitFiles';
+import { fromRevisionUri, REVISION_SCHEME, shownComparison, toDiffRequest, toRevisionUri, type Comparison } from '../core/revision';
+import { shortHash } from '../protocol';
 import {
   openAt,
   step,
@@ -158,8 +159,7 @@ export class ReviewController implements vscode.Disposable {
       return this.review;
     }
     const file = fromRevisionUri(editor.document.uri);
-    const shown = file === undefined ? undefined : shownComparison(file);
-    if (file === undefined || shown === undefined) {
+    if (file === undefined) {
       return undefined;
     }
     const git = await gitApi();
@@ -169,11 +169,10 @@ export class ReviewController implements vscode.Disposable {
     }
     const { repositoryRoot } = file;
     const gitPath = git.git.path;
-    const { commit, direction, base } = shown;
-    const compared =
-      direction === undefined
-        ? await readCommitFiles(gitPath, repositoryRoot, commit, this.abort.signal)
-        : await readComparedFiles(gitPath, repositoryRoot, { commit, direction, base }, this.abort.signal);
+    const compared = await readShownFiles(gitPath, file, this.abort.signal);
+    if (compared === undefined) {
+      return undefined;
+    }
     const { files } = compared;
     const index = files.findIndex((f) => f.path === file.path);
     const change = files[index];
@@ -259,8 +258,7 @@ function shownFile(previous: ShownFile | undefined): ShownFile | undefined {
     const file = fromRevisionUri(input.modified);
     const shown = file === undefined ? undefined : shownComparison(file);
     if (file !== undefined && shown !== undefined) {
-      const { commit, direction } = shown;
-      const position = { repositoryRoot: file.repositoryRoot, commit, path: file.path, ...(direction === undefined ? {} : { direction }) };
+      const position = { repositoryRoot: file.repositoryRoot, path: file.path, ...shown };
       return { uri: input.modified.toString(), position };
     }
   }
@@ -288,16 +286,6 @@ function moveCursor(editor: vscode.TextEditor, line: number): Echo | undefined {
   editor.selection = selection;
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   return echo;
-}
-
-/** The commit or range a diff's right side shows; `base` is a range's only: a commit's is its first parent, to look up. */
-function shownComparison(file: RevisionFile): (Omit<Comparison, 'base'> & { readonly base?: string }) | undefined {
-  const commit = file.revision ?? file.commit;
-  if (commit === undefined) {
-    return undefined;
-  }
-  const { direction, base } = file;
-  return { commit, ...(direction === undefined ? {} : { direction }), ...(base === undefined ? {} : { base }) };
 }
 
 function hintText(hint: Hint, { commit, direction }: Comparison): string {

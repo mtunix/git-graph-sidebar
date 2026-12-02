@@ -13,6 +13,11 @@ describe('parseRowMenuCommand', () => {
       { webview, row: { webviewSection: 'file', hash, path: 'dir/a.txt' } },
     ],
     [
+      "a file row of a merge's chosen parent",
+      { webview, webviewSection: 'file', hash, parent: 'b'.repeat(40), path: 'a.txt', preventDefaultContextMenuItems: true },
+      { webview, row: { webviewSection: 'file', hash, parent: 'b'.repeat(40), path: 'a.txt' } },
+    ],
+    [
       'a file row of a changes row',
       { webview, webviewSection: 'file', direction: 'incoming', path: 'a.txt', preventDefaultContextMenuItems: true },
       { webview, row: { webviewSection: 'file', direction: 'incoming', path: 'a.txt' } },

@@ -1,7 +1,6 @@
 import type { CSSProperties, HTMLAttributes, JSX, LiHTMLAttributes } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
-  filesOwner,
   isHostMessage,
   PROTOCOL_VERSION,
   type BadgeMode,
@@ -22,8 +21,8 @@ import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
-import { changesTitle, rowLabel } from './rowLabel';
-import { flattenResults, flattenRows, ownerKey, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
+import { changesTitle, parentLabels, rowLabel } from './rowLabel';
+import { comparedOwner, filesKey, flattenResults, flattenRows, listedFiles, ownerKey, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
 import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
@@ -45,6 +44,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     vscode.getState() ?? { scrollTop: 0, expanded: [], search: { text: '', matchCase: false, regex: false, allBranches: false } },
   );
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(state.current.expanded));
+  const [chosenParents, setChosenParents] = useState<ReadonlyMap<string, string>>(() => new Map(state.current.chosenParents));
+  // By hash, for the merges among the commits whose files arrived.
+  const [mergeParents, setMergeParents] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const requested = useRef(new Set<string>());
   const [search, setSearch] = useState<SearchInput>(state.current.search);
   const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined, canSearchAllBranches: false });
@@ -123,9 +125,14 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'gitError':
           setGitError(message.error);
           break;
-        case 'commitFiles':
-          setFiles((current) => new Map(current).set(ownerKey(message), message.files));
+        case 'commitFiles': {
+          setFiles((current) => new Map(current).set(filesKey(message), message.files));
+          const { parents } = message;
+          if ('hash' in message && parents !== undefined) {
+            setMergeParents((current) => new Map(current).set(message.hash, parents));
+          }
           break;
+        }
         case 'commitDetails':
           setDetails((current) => new Map(current).set(message.hash, message.details));
           break;
@@ -203,13 +210,14 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   // Only listed rows ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
     for (const row of [...(commits ?? []), ...results.rows]) {
-      const key = ownerKey(row);
-      if (expanded.has(key) && !requested.current.has(key)) {
+      const owner = comparedOwner(row, chosenParents);
+      const key = filesKey(owner);
+      if (expanded.has(ownerKey(row)) && !requested.current.has(key)) {
         requested.current.add(key);
-        vscode.postMessage({ type: 'expandCommit', ...filesOwner(row) });
+        vscode.postMessage({ type: 'expandCommit', ...owner });
       }
     }
-  }, [vscode, commits, results.rows, expanded]);
+  }, [vscode, commits, results.rows, expanded, chosenParents]);
 
   const hovered = hover.target?.commit.hash;
   // Asks again on each hover until details arrive: a failed load posts no reply.
@@ -220,30 +228,46 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   }, [vscode, hovered, details]);
   const hoveredDetails = hovered === undefined ? undefined : details.get(hovered);
 
+  /** `parent` undefined: the first parent. */
+  const chooseParent = (hash: string, parent: string | undefined): void => {
+    const parents = new Map(chosenParents);
+    if (parent === undefined) {
+      parents.delete(hash);
+    } else {
+      parents.set(hash, parent);
+    }
+    setChosenParents(parents);
+    saveState({ chosenParents: [...parents] });
+  };
+
   /** `key`: the `ownerKey` of a commit or changes row. */
   const toggle = (key: string): void => {
     const next = new Set(expanded);
     if (!next.delete(key)) {
       next.add(key);
+    } else if (chosenParents.has(key)) {
+      // A collapsed merge expands against its first parent again.
+      chooseParent(key, undefined);
     }
     setExpanded(next);
     saveState({ expanded: [...next] });
   };
 
   const openDiff = (owner: FilesOwner, path: string, preview: boolean): void => {
-    vscode.postMessage({ type: 'openDiff', ...owner, path, preview });
+    vscode.postMessage({ type: 'openDiff', ...comparedOwner(owner, chosenParents), path, preview });
   };
 
   const startReview = (owner: FilesOwner, path?: string): void => {
+    const compared = comparedOwner(owner, chosenParents);
     if (path !== undefined) {
-      vscode.postMessage({ type: 'startReview', ...owner, path });
+      vscode.postMessage({ type: 'startReview', ...compared, path });
       return;
     }
     // The review's file is marked in the file list.
     if (!expanded.has(ownerKey(owner))) {
       toggle(ownerKey(owner));
     }
-    vscode.postMessage({ type: 'startReview', ...owner });
+    vscode.postMessage({ type: 'startReview', ...compared });
   };
 
   const changeSearch = (input: SearchInput): void => {
@@ -313,9 +337,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [saveState],
   );
   // VirtualList asks for the next page once per rows identity.
+  const shownFiles = useMemo(() => listedFiles(expanded, files, chosenParents), [expanded, files, chosenParents]);
   const rows = useMemo(
-    () => flattenRows(commits ?? [], expanded, files, fileLayout, compactFolders),
-    [commits, expanded, files, fileLayout, compactFolders],
+    () => flattenRows(commits ?? [], expanded, shownFiles, fileLayout, compactFolders),
+    [commits, expanded, shownFiles, fileLayout, compactFolders],
   );
   const matches = useMemo(
     () => new Set(searching && !filtering ? results.rows.map((row) => row.hash) : []),
@@ -323,8 +348,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   );
   const matchClass = (hash: string): string => (matches.has(hash) ? (hash === revealed?.key ? ' match current-match' : ' match') : '');
   const resultRows = useMemo(
-    () => flattenResults(results.rows, expanded, files, fileLayout, compactFolders),
-    [results.rows, expanded, files, fileLayout, compactFolders],
+    () => flattenResults(results.rows, expanded, shownFiles, fileLayout, compactFolders),
+    [results.rows, expanded, shownFiles, fileLayout, compactFolders],
   );
   const currentMatch = useMemo(
     () => (revealed === undefined || !matches.has(revealed.key) ? undefined : rows.find((row) => row.kind === 'commit' && row.commit.hash === revealed.key)),
@@ -455,6 +480,15 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         <span class="subject">{row.commit.subject}</span>
         <RowRefBadges refs={row.commit.refs} mode={badges} />
         {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
+        {expanded.has(row.commit.hash) && (
+          <ParentPicker
+            parents={mergeParents.get(row.commit.hash) ?? []}
+            parent={chosenParents.get(row.commit.hash)}
+            onChoose={(parent) => {
+              chooseParent(row.commit.hash, parent);
+            }}
+          />
+        )}
         {filtering && (
           <button
             type="button"
@@ -475,11 +509,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       <FileRow
         item={item}
         owner={row.owner}
+        compared={comparedOwner(row.owner, chosenParents)}
         file={row.file}
         depth={row.depth}
-        current={reviewFile !== undefined && ownerKey(reviewFile) === ownerKey(row.owner) && reviewFile.path === row.file.path}
+        current={reviewFile !== undefined && filesKey(reviewFile) === filesKey(comparedOwner(row.owner, chosenParents)) && reviewFile.path === row.file.path}
         onOpen={(preview) => {
-          openDiff(filesOwner(row.owner), row.file.path, preview);
+          openDiff(row.owner, row.file.path, preview);
         }}
       />
     );
@@ -665,6 +700,7 @@ function ChangesItem({
 function FileRow({
   item,
   owner,
+  compared,
   file,
   depth,
   current,
@@ -672,6 +708,8 @@ function FileRow({
 }: {
   readonly item: TreeItemProps;
   readonly owner: ListedCommit | ChangesRow;
+  /** What the file is listed against; see `comparedOwner`. */
+  readonly compared: FilesOwner;
   readonly file: FileChange;
   /** Tree layout only. */
   readonly depth: number | undefined;
@@ -685,7 +723,7 @@ function FileRow({
       item={item}
       class={current ? 'row file current' : 'row file'}
       aria-current={current}
-      data-vscode-context={menuContext({ webviewSection: 'file', ...filesOwner(owner), path: file.path })}
+      data-vscode-context={menuContext({ webviewSection: 'file', ...compared, path: file.path })}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
         onOpen(true);
@@ -702,6 +740,49 @@ function FileRow({
       <span class="description">{depth === undefined ? file.path.slice(0, Math.max(slash, 0)) : ''}</span>
       <span class={`status status-${file.status}`}>{file.status}</span>
     </TreeItem>
+  );
+}
+
+/** The parent an expanded merge row lists its files against; nothing for other commits. */
+function ParentPicker({
+  parents,
+  parent,
+  onChoose,
+}: {
+  /** Empty until the merge's files arrive, and for other commits. */
+  readonly parents: readonly string[];
+  /** Absent: the first. */
+  readonly parent: string | undefined;
+  readonly onChoose: (parent: string | undefined) => void;
+}): JSX.Element | null {
+  if (parents.length < 2) {
+    return null;
+  }
+  const labels = parentLabels(parents, strings);
+  return (
+    <select
+      class="parent-picker"
+      title={strings.compareWithParent}
+      aria-label={strings.compareWithParent}
+      value={parent ?? parents[0]}
+      // Neither a click on the row, which collapses it, nor a key of the tree.
+      onClick={(event) => {
+        event.stopPropagation();
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+      }}
+      onChange={(event) => {
+        const chosen = event.currentTarget.value;
+        onChoose(chosen === parents[0] ? undefined : chosen);
+      }}
+    >
+      {parents.map((hash, i) => (
+        <option key={hash} value={hash}>
+          {labels[i]}
+        </option>
+      ))}
+    </select>
   );
 }
 
