@@ -260,7 +260,7 @@ body {
   outline-offset: 2px;
 }
 
-/* The review's file, coloured like Explorer's active file in an unfocused tree. */
+/* The review's file or the revealed line's, coloured like Explorer's active file in an unfocused tree. */
 .row.current,
 .row.current:hover {
   color: var(--vscode-list-inactiveSelectionForeground);

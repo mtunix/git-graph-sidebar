@@ -186,6 +186,11 @@
         "command": "gitGraphSidebar.openFileHistory",
         "title": "%command.openFileHistory%",
         "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.revealLine",
+        "title": "%command.revealLine%",
+        "category": "%command.category%"
       }
     ],
     "menus": {
@@ -301,6 +306,10 @@
         {
           "command": "gitGraphSidebar.openFileHistory",
           "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.revealLine",
+          "when": "resourceScheme == file && gitOpenRepositoryCount != 0"
         }
       ],
       "webview/context": [
@@ -350,6 +359,11 @@
       "editor/context": [
         {
           "command": "gitGraphSidebar.openFileHistory",
+          "when": "resourceScheme == file && gitOpenRepositoryCount != 0",
+          "group": "4_timeline"
+        },
+        {
+          "command": "gitGraphSidebar.revealLine",
           "when": "resourceScheme == file && gitOpenRepositoryCount != 0",
           "group": "4_timeline"
         }

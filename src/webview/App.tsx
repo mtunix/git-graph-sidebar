@@ -13,9 +13,11 @@ import {
   type FilesOwner,
   type GitErrorMessage,
   type HistoryRow,
+  type RevealCommitMessage,
   type ReviewFileMessage,
   type RowMenuContext,
   type SearchInput,
+  type ShowSearchMessage,
 } from '../protocol';
 import { CommitHover, useHover } from './CommitHover';
 import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
@@ -32,6 +34,8 @@ import { VirtualList, virtualRowId } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
 
 const SEARCH_DEBOUNCE_MS = 300;
+
+type RowReveal = { readonly key: string; readonly align: RevealAlign };
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   // Undefined until the first page: the graph mounts with rows, so it can't ask for a page before `ready`.
@@ -69,21 +73,25 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   // The commit the host last revealed: the current match.
   const [revealed, setRevealed] = useState<{ readonly key: string }>();
   // Each new object scrolls the shown list to its row.
-  const [reveal, setReveal] = useState<{ readonly key: string; readonly align: RevealAlign }>();
+  const [reveal, setReveal] = useState<RowReveal>();
+  // A line's reveal until the graph replaces Filter's results: a list ignores the reveal it mounts with.
+  const [pendingReveal, setPendingReveal] = useState<RowReveal>();
   // Each new object scrolls the mounted graph.
   const [graphScroll, setGraphScroll] = useState<{ readonly top: number }>();
   // One focused row for whichever list is shown: graph and results key commits alike.
   const [focusedKey, setFocusedKey] = useState<string>();
   // The message listener outlives renders; it calls the latest render's handlers.
   const showHoverRequests = useRef<() => void>(undefined);
-  const showSearchRequests = useRef<(text: string) => void>(undefined);
+  const showSearchRequests = useRef<(message: ShowSearchMessage) => void>(undefined);
+  const revealRequests = useRef<(message: RevealCommitMessage) => void>(undefined);
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
   const [compactFolders, setCompactFolders] = useState(true);
   const [badges, setBadges] = useState<BadgeMode>('filter');
   const hover = useHover();
-  const [reviewFile, setReviewFile] = useState<ReviewFileMessage['file']>();
+  // The review's file or the revealed line's, whichever came last.
+  const [markedFile, setMarkedFile] = useState<ReviewFileMessage['file']>();
   const [commitLinks, setCommitLinks] = useState(false);
 
   const saveState = useCallback(
@@ -143,7 +151,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           setBadges(message.badges);
           break;
         case 'reviewFile':
-          setReviewFile(message.file);
+          setMarkedFile(message.file);
           break;
         case 'commitLinks':
           setCommitLinks(message.available);
@@ -158,16 +166,13 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           setSearchHistory(message.entries);
           break;
         case 'revealCommit':
-          setRevealed({ key: message.hash });
-          setReveal({ key: message.hash, align: 'centre' });
-          // Tabbing into the tree lands on the current match.
-          setFocusedKey(message.hash);
+          revealRequests.current?.(message);
           break;
         case 'showHover':
           showHoverRequests.current?.();
           break;
         case 'showSearch':
-          showSearchRequests.current?.(message.text);
+          showSearchRequests.current?.(message);
           break;
       }
     };
@@ -299,10 +304,36 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     saveState({ searchMode: mode });
   };
 
-  showSearchRequests.current = (text) => {
+  showSearchRequests.current = ({ text, allBranches }) => {
     changeSearchMode('filter');
-    changeSearch({ ...search, text });
+    changeSearch({ ...search, text, allBranches: allBranches === true || search.allBranches });
   };
+
+  revealRequests.current = ({ hash, path }) => {
+    const rowReveal: RowReveal = { key: hash, align: 'centre' };
+    if (path !== undefined) {
+      if (!expanded.has(hash)) {
+        toggle(hash);
+      }
+      setMarkedFile({ hash, path });
+    }
+    if (path !== undefined && filtering) {
+      changeSearchMode('highlight');
+      setPendingReveal(rowReveal);
+    } else {
+      setReveal(rowReveal);
+    }
+    setRevealed({ key: hash });
+    // Tabbing into the tree lands on the current match.
+    setFocusedKey(hash);
+  };
+
+  useEffect(() => {
+    if (!filtering && pendingReveal !== undefined) {
+      setReveal(pendingReveal);
+      setPendingReveal(undefined);
+    }
+  }, [pendingReveal, filtering]);
 
   const showInGraph = (hash: string): void => {
     changeSearchMode('highlight');
@@ -512,7 +543,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         compared={comparedOwner(row.owner, chosenParents)}
         file={row.file}
         depth={row.depth}
-        current={reviewFile !== undefined && filesKey(reviewFile) === filesKey(comparedOwner(row.owner, chosenParents)) && reviewFile.path === row.file.path}
+        current={markedFile !== undefined && filesKey(markedFile) === filesKey(comparedOwner(row.owner, chosenParents)) && markedFile.path === row.file.path}
         onOpen={(preview) => {
           openDiff(row.owner, row.file.path, preview);
         }}
@@ -713,7 +744,7 @@ function FileRow({
   readonly file: FileChange;
   /** Tree layout only. */
   readonly depth: number | undefined;
-  /** Shown in the review's diff. */
+  /** The review's file or the revealed line's. */
   readonly current: boolean;
   readonly onOpen: (preview: boolean) => void;
 }): JSX.Element {

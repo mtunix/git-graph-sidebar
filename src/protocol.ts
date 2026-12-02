@@ -400,12 +400,16 @@ export interface ShowHoverMessage {
 export interface RevealCommitMessage {
   readonly type: 'revealCommit';
   readonly hash: string;
+  /** A file of the commit to expand to and mark. */
+  readonly path?: string;
 }
 
 /** Host → webview: a command's search; replaces the search box's text and runs it in Filter mode, as if typed. */
 export interface ShowSearchMessage {
   readonly type: 'showSearch';
   readonly text: string;
+  /** Turns Search all branches on; absent keeps the toggle. */
+  readonly allBranches?: true;
 }
 
 export type HostMessage =

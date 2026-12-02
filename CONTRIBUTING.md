@@ -24,8 +24,9 @@ Layers:
 
 - `src/core/`: graph session and review navigator. No `vscode`; owns git and view state.
 - `src/extension/`: `vscode` glue. Forwards webview messages, and row menu commands as messages, to the session; calls
-  its `refresh`, `repositoryChanged` and `showChanges`. Of the messages it reads `ready`, to post settings, search
-  history, the no-repository state and a command's pending `showSearch`, and `search`, to record the search history;
+  its `refresh`, `repositoryChanged`, `showChanges` and `revealCommit`. Of the messages it reads `ready`, to post
+  settings, search history, the no-repository state and to run a command's pending `showSearch` or `revealCommit`
+  (after the session took `ready`), and `search`, to record the search history;
   `treeFocus` sets a context key and never reaches the session. Logs the session's git failures (`gitFailed`,
   `gitError`).
   Webview strings are localised here (`webviewStrings.ts`, literal `l10n.t` calls for the export tool) and embedded in

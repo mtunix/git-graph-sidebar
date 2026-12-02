@@ -3,6 +3,7 @@ import { REVISION_SCHEME } from '../core/revision';
 import { openFileHistory } from './fileHistory';
 import { GraphViewProvider } from './graphViewProvider';
 import { Repositories } from './repositories';
+import { revealLine } from './revealLine';
 import { ReviewController } from './reviewController';
 import { RevisionContentProvider } from './revisionContentProvider';
 import { registerRowCommands } from './rowMenus';
@@ -29,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): GraphViewProvider {
     vscode.commands.registerCommand('gitGraphSidebar.nextChange', () => review.next()),
     vscode.commands.registerCommand('gitGraphSidebar.previousChange', () => review.previous()),
     vscode.commands.registerCommand('gitGraphSidebar.openFileHistory', (resource: unknown) => openFileHistory(resource, repositories, provider)),
+    vscode.commands.registerCommand('gitGraphSidebar.revealLine', () => revealLine(repositories, provider, log)),
     vscode.commands.registerCommand('gitGraphSidebar.showHover', () => {
       provider.showHover();
     }),
