@@ -112,6 +112,11 @@ async function clickingAFileOpensAPreviewDiff(repo: FixtureRepo): Promise<void> 
   }
 }
 
+/** The names of the file rows listed flat under `row`, joined; rows of earlier tests stay expanded. */
+function filesUnder(row: string): string {
+  return `(() => { const names = []; for (let file = ${row}.nextElementSibling; file?.classList.contains('file'); file = file.nextElementSibling) names.push(file.querySelector('.name').textContent); return names.join(); })()`;
+}
+
 function subjectListed(subject: string): string {
   return `[...view.querySelectorAll('.subject')].some((s) => s.textContent === ${JSON.stringify(subject)})`;
 }
@@ -193,7 +198,7 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
     await viewReaches(`${FOCUSED_ROW} === ${row}`, 'commit row not focused');
     await pressFunctionKey(7);
 
-    await viewReaches("view.querySelectorAll('.row.file').length === 2", 'commit not expanded');
+    await viewReaches(`${filesUnder(row)} === 'a.txt,b.txt'`, 'commit not expanded');
     await cursorReaches(await visibleEditor(revisionOf('/a.txt')), 2);
     const current = "view.querySelector('.row.current .name')?.textContent";
     await viewReaches(`${current} === 'a.txt'`, 'first file not marked');
@@ -243,7 +248,7 @@ async function f7OnTheOutgoingRowReviewsItsRange(repo: FixtureRepo): Promise<voi
     await evaluateInView("(rows => { rows.scrollTop = 0; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
     await focusTree();
     await evaluateInView(`${row}.click()`);
-    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && view.querySelectorAll('.row.file').length === 2`, 'outgoing row not expanded');
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && ${filesUnder(row)} === 'o1.txt,o2.txt'`, 'outgoing row not expanded');
     await viewReaches(`${FOCUSED_ROW} === ${row}`, 'outgoing row not focused');
 
     await pressFunctionKey(7);
@@ -290,8 +295,7 @@ async function aMergeRowComparesWithTheChosenParent(repo: FixtureRepo): Promise<
     await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
     const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'merge side')?.parentElement";
     const picker = `${row}.querySelector('.parent-picker')`;
-    // The merge's own file rows; the Outgoing row above stays expanded from its own test.
-    const files = `(() => { const names = []; for (let file = ${row}.nextElementSibling; file?.classList.contains('file'); file = file.nextElementSibling) names.push(file.querySelector('.name').textContent); return names.join(); })()`;
+    const files = filesUnder(row);
     await viewReaches(`${row} !== undefined`, 'merge not listed');
     await focusTree();
     await evaluateInView(`${row}.click()`);
@@ -396,7 +400,7 @@ async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<
     const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'nest me')?.parentElement";
     await viewReaches(`${row} !== undefined`, 'commit not listed');
     await evaluateInView(`${row}.click()`);
-    await viewReaches("view.querySelectorAll('.row.file').length === 2 && view.querySelector('.row.folder') === null", 'files not listed flat');
+    await viewReaches(`${filesUnder(row)} === 'a.txt,x.txt' && view.querySelector('.row.folder') === null`, 'files not listed flat');
 
     await vscode.commands.executeCommand('gitGraphSidebar.viewAsTree');
 
@@ -454,11 +458,11 @@ async function rowMenuItems(): Promise<unknown[]> {
 }
 
 async function clickMenuItem(label: string): Promise<void> {
+  // A menu ignores clicks right after it opens, and slides into place meanwhile.
+  await sleep(500);
   const center = await evaluate(`(item => item && (({ left, top, width, height }) => [left + width / 2, top + height / 2])(item.getBoundingClientRect()))(
     ${MENU_ITEMS}.find((item) => item.querySelector('.action-label')?.textContent === ${JSON.stringify(label)}))`);
   assert.ok(Array.isArray(center) && typeof center[0] === 'number' && typeof center[1] === 'number', `no menu item ${label}`);
-  // A menu ignores clicks right after it opens.
-  await sleep(500);
   await clickAt(center[0], center[1]);
 }
 
@@ -544,7 +548,7 @@ async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
     await focusTree();
 
     await pressNamedKey('ArrowRight');
-    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && view.querySelector('.row.file') !== null`, 'commit not expanded');
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && ${filesUnder(row)} === 'w.txt'`, 'commit not expanded');
     await pressNamedKey('ArrowRight');
     await viewReaches(`${FOCUSED_ROW}?.getAttribute('aria-label') === 'w.txt, Added'`, 'file row not focused');
     await pressNamedKey('Enter');
@@ -557,7 +561,7 @@ async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
     await pressNamedKey('ArrowLeft');
     await viewReaches(`${FOCUSED_ROW} === ${row}`, 'commit row not focused again');
     await pressNamedKey('ArrowLeft');
-    await viewReaches(`${row}.getAttribute('aria-expanded') === 'false' && view.querySelector('.row.file') === null`, 'commit not collapsed');
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'false' && ${filesUnder(row)} === ''`, 'commit not collapsed');
 
     // A window that draws no frames defers scroll events; a user's scroll always has one.
     await evaluateInView("(rows => { rows.scrollTop = 1e6; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
