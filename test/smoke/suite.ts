@@ -559,6 +559,8 @@ async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
       return input instanceof vscode.TabInputTextDiff && input.modified.path === '/w.txt' && input.modified.query.includes(hash);
     });
     assert.ok(tab, 'Enter opened no diff of the file');
+    // The diff takes the focus once its documents load, after its tab shows; taken back earlier, it steals the next key.
+    assert.ok(await waitFor(async () => (await evaluate("document.activeElement?.closest('.monaco-diff-editor') != null")) === true), 'diff took no focus');
     await focusTree();
     await pressNamedKey('ArrowLeft');
     await viewReaches(`${FOCUSED_ROW} === ${row}`, 'commit row not focused again');
