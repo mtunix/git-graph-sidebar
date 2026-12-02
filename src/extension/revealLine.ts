@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { blameLine, type BlamedLine } from '../core/blame';
+import { errorMessage } from '../core/errorMessage';
 import type { GraphViewProvider } from './graphViewProvider';
 import { logError } from './log';
 import type { Repositories } from './repositories';
@@ -13,7 +14,7 @@ export async function revealLine(repositories: Repositories, provider: GraphView
   const { document, selection } = editor;
   const line = selection.active.line + 1;
   const contents = document.getText();
-  const located = await repositories.locate(document.uri);
+  const located = await repositories.locateOrInform(document.uri);
   const gitPath = repositories.gitPath;
   if (located === undefined || gitPath === undefined) {
     return;
@@ -24,7 +25,7 @@ export async function revealLine(repositories: Repositories, provider: GraphView
     blamed = await blameLine(gitPath, root, path, line, contents, new AbortController().signal);
   } catch (error) {
     logError(log, error);
-    void vscode.window.showErrorMessage(vscode.l10n.t('Reveal Line failed: {0}', error instanceof Error ? error.message : String(error)));
+    void vscode.window.showErrorMessage(vscode.l10n.t('Reveal Line failed: {0}', errorMessage(error)));
     return;
   }
   if (blamed === 'uncommitted') {

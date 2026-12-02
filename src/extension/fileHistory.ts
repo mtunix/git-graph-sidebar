@@ -8,7 +8,7 @@ export async function openFileHistory(resource: unknown, repositories: Repositor
   if (!(resource instanceof vscode.Uri)) {
     throw new Error(`Unsupported file history resource: ${String(resource)}`);
   }
-  const located = await repositories.locate(resource);
+  const located = await repositories.locateOrInform(resource);
   if (located === undefined) {
     return;
   }

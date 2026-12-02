@@ -17,6 +17,7 @@ import {
   type RevealCommitMessage,
   type ReviewFileMessage,
   type SearchError,
+  type SearchInput,
   type SearchMessage,
   type SearchResultRow,
   type WebviewMessage,
@@ -24,6 +25,7 @@ import {
 import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, readComparedFiles, type ComparedFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
+import { errorMessage } from './errorMessage';
 import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
 import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, type LaneLayoutOptions, type LaneLayoutViewModel } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
@@ -124,8 +126,10 @@ export class GraphSession {
   private shownChanges: ShownChanges;
   private searchAbort = new AbortController();
   private searchRun: SearchRun | undefined;
-  /** Numbers reveals; only the latest one reveals. */
+  /** Numbers reveals; only the latest one reveals, unless a search came after it. */
   private latestReveal = 0;
+  /** The view sends a search again for each new history; only a changed one is a new search. */
+  private lastSearch: SearchInput | undefined;
   // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
@@ -308,6 +312,12 @@ export class GraphSession {
         return;
       }
       case 'search': {
+        const { text, matchCase, regex, allBranches } = request;
+        const input = { text, matchCase, regex, allBranches };
+        if (text.trim() !== '' && !isDeepStrictEqual(input, this.lastSearch)) {
+          this.latestReveal++;
+        }
+        this.lastSearch = input;
         const run: SearchRun = { id: request.id, matches: new Set(), running: undefined };
         // The graph never loads the matches beyond its refs.
         this.searchRun = request.allBranches ? undefined : run;
@@ -427,7 +437,7 @@ export class GraphSession {
 
   /** Rows shown stay, with the failure over them; otherwise the failure replaces the view. */
   private postGitFailure(error: unknown, read: FailedRead, retry: () => Promise<void>): void {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     if (!this.rowsShown) {
       this.host.post({ type: 'emptyState', reason: 'gitFailed', message });
       return;
@@ -560,19 +570,38 @@ export class GraphSession {
     }
   }
 
-  /** Loads pages until the commit is loaded, then posts `reveal`; `notDrawn` runs when the graph does not draw it.
-   * Resolves silently once a newer reveal or history replaces it. */
+  /** Loads pages until the commit is loaded, then posts `reveal`; `notDrawn` runs when the graph does not draw it. A
+   * reload's history takes the reveal over; resolves silently once a newer reveal or a search replaces it. */
   private async showInGraph(reveal: RevealCommitMessage, notDrawn?: () => void): Promise<void> {
     const id = ++this.latestReveal;
+    let history = this.history;
+    while (history !== undefined && id === this.latestReveal) {
+      await this.revealIn(history, id, reveal, notDrawn);
+      if (!history.signal.aborted || this.history === history) {
+        return;
+      }
+      history = this.history;
+    }
+  }
+
+  private async revealIn(history: History, id: number, reveal: RevealCommitMessage, notDrawn: (() => void) | undefined): Promise<void> {
     const { hash } = reveal;
-    const history = this.history;
     // `readPage` posts a failed graph.
-    const graph = await history?.graph.catch(() => undefined);
-    if (history === undefined || graph === undefined) {
+    const graph = await history.graph.catch(() => undefined);
+    if (graph === undefined) {
       return;
     }
     const { gitPath, repositoryRoot } = this.options;
-    if (await reachesBeyond(gitPath, repositoryRoot, [hash], revisionsOf(graph.drawn), history.signal)) {
+    let undrawn: boolean;
+    try {
+      undrawn = await reachesBeyond(gitPath, repositoryRoot, [hash], revisionsOf(graph.drawn), history.signal);
+    } catch (error) {
+      if (history.signal.aborted) {
+        return;
+      }
+      throw error;
+    }
+    if (undrawn) {
       if (id === this.latestReveal) {
         notDrawn?.();
       }
@@ -683,7 +712,7 @@ export class GraphSession {
         this.postSearchError(id, { regexTooSlow: true }, canSearchAllBranches);
         return;
       }
-      this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) }, canSearchAllBranches);
+      this.postSearchError(id, { message: errorMessage(error) }, canSearchAllBranches);
       throw error;
     }
   }

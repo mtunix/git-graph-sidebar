@@ -53,6 +53,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [mergeParents, setMergeParents] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const requested = useRef(new Set<string>());
   const [search, setSearch] = useState<SearchInput>(state.current.search);
+  const [allBranchesText, setAllBranchesText] = useState(state.current.allBranchesText);
   const [results, setResults] = useState<SearchResults>({ id: 0, rows: [], done: true, error: undefined, canSearchAllBranches: false });
   const [searchHistory, setSearchHistory] = useState<readonly string[]>([]);
   /** Counts the `rows` after the first: each is a new history (ref filter, reload), which the search runs over again. */
@@ -102,6 +103,36 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [vscode],
   );
 
+  const searched = useMemo(() => searchedInput(search, searchMode, allBranchesText), [search, searchMode, allBranchesText]);
+  // A restored search runs at once; typing waits for a pause. Text without terms still goes out: it cancels the search.
+  const restoredSearch = useRef(true);
+  useEffect(() => {
+    const id = ++lastSearchId.current;
+    setResults({ id, rows: [], done: !searching, error: undefined, canSearchAllBranches: false });
+    const send = (): void => {
+      flushSearch.current = undefined;
+      searchGraphed.current = searchModeNow.current === 'filter';
+      vscode.postMessage({ type: 'search', id, ...searched, graph: searchGraphed.current });
+    };
+    if (restoredSearch.current) {
+      restoredSearch.current = false;
+      if (searching) {
+        send();
+      }
+      return undefined;
+    }
+    const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
+    flushSearch.current = () => {
+      clearTimeout(timer);
+      send();
+    };
+    return () => {
+      clearTimeout(timer);
+      flushSearch.current = undefined;
+    };
+  }, [vscode, searched, searching, historyVersion, graphRequests]);
+
+  // After the restored search's effect: the host runs a command's reveal after `ready`, and a later search drops it.
   useEffect(() => {
     const onMessage = ({ data: message }: MessageEvent<unknown>): void => {
       if (!isHostMessage(message)) {
@@ -183,35 +214,6 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     };
   }, [vscode]);
 
-  const searched = useMemo(() => searchedInput(search, searchMode), [search, searchMode]);
-  // A restored search runs at once; typing waits for a pause. Text without terms still goes out: it cancels the search.
-  const restoredSearch = useRef(true);
-  useEffect(() => {
-    const id = ++lastSearchId.current;
-    setResults({ id, rows: [], done: !searching, error: undefined, canSearchAllBranches: false });
-    const send = (): void => {
-      flushSearch.current = undefined;
-      searchGraphed.current = searchModeNow.current === 'filter';
-      vscode.postMessage({ type: 'search', id, ...searched, graph: searchGraphed.current });
-    };
-    if (restoredSearch.current) {
-      restoredSearch.current = false;
-      if (searching) {
-        send();
-      }
-      return undefined;
-    }
-    const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
-    flushSearch.current = () => {
-      clearTimeout(timer);
-      send();
-    };
-    return () => {
-      clearTimeout(timer);
-      flushSearch.current = undefined;
-    };
-  }, [vscode, searched, searching, historyVersion, graphRequests]);
-
   // Only listed rows ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
     for (const row of [...(commits ?? []), ...results.rows]) {
@@ -258,6 +260,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     saveState({ expanded: [...next] });
   };
 
+  const expand = (key: string): void => {
+    if (!expanded.has(key)) {
+      toggle(key);
+    }
+  };
+
   const openDiff = (owner: FilesOwner, path: string, preview: boolean): void => {
     vscode.postMessage({ type: 'openDiff', ...comparedOwner(owner, chosenParents), path, preview });
   };
@@ -269,18 +277,19 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       return;
     }
     // The review's file is marked in the file list.
-    if (!expanded.has(ownerKey(owner))) {
-      toggle(ownerKey(owner));
-    }
+    expand(ownerKey(owner));
     vscode.postMessage({ type: 'startReview', ...compared });
   };
 
-  const changeSearch = (input: SearchInput): void => {
+  /** `hostAllBranches`: the host asked to search all branches for this text; see `searchedInput`. */
+  const changeSearch = (input: SearchInput, hostAllBranches = false): void => {
     hover.hide();
     const next = narrowWhenCleared(input);
     const { saved, restore } = scrollAcrossSearch(searching, next.text.trim() !== '', state.current.scrollTop, state.current.preSearchScrollTop);
+    const broadText = hostAllBranches || next.text === allBranchesText ? next.text : undefined;
     setSearch(next);
-    saveState({ search: next, preSearchScrollTop: saved, ...(restore === undefined ? {} : { scrollTop: restore }) });
+    setAllBranchesText(broadText);
+    saveState({ search: next, allBranchesText: broadText, preSearchScrollTop: saved, ...(restore === undefined ? {} : { scrollTop: restore }) });
     if (restore !== undefined) {
       setGraphScroll({ top: restore });
     }
@@ -306,16 +315,15 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   showSearchRequests.current = ({ text, allBranches }) => {
     changeSearchMode('filter');
-    changeSearch({ ...search, text, allBranches: allBranches === true || search.allBranches });
+    changeSearch({ ...search, text }, allBranches === true);
   };
 
   revealRequests.current = ({ hash, path }) => {
     const rowReveal: RowReveal = { key: hash, align: 'centre' };
     if (path !== undefined) {
-      if (!expanded.has(hash)) {
-        toggle(hash);
-      }
-      setMarkedFile({ hash, path });
+      expand(hash);
+      // Blame gives a merge only lines no parent has: the file is listed against whichever parent is chosen.
+      setMarkedFile({ ...comparedOwner({ hash }, chosenParents), path });
     }
     if (path !== undefined && filtering) {
       changeSearchMode('highlight');
@@ -337,6 +345,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
 
   const showInGraph = (hash: string): void => {
     changeSearchMode('highlight');
+    // A search sent after the reveal would drop it.
+    flushSearch.current?.();
     vscode.postMessage({ type: 'showInGraph', hash });
   };
 
@@ -543,7 +553,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         compared={comparedOwner(row.owner, chosenParents)}
         file={row.file}
         depth={row.depth}
-        current={markedFile !== undefined && filesKey(markedFile) === filesKey(comparedOwner(row.owner, chosenParents)) && markedFile.path === row.file.path}
+        marked={markedFile}
         onOpen={(preview) => {
           openDiff(row.owner, row.file.path, preview);
         }}
@@ -734,7 +744,7 @@ function FileRow({
   compared,
   file,
   depth,
-  current,
+  marked,
   onOpen,
 }: {
   readonly item: TreeItemProps;
@@ -744,10 +754,11 @@ function FileRow({
   readonly file: FileChange;
   /** Tree layout only. */
   readonly depth: number | undefined;
-  /** The review's file or the revealed line's. */
-  readonly current: boolean;
+  /** The review's file or the revealed line's, in whichever file list. */
+  readonly marked: ReviewFileMessage['file'];
   readonly onOpen: (preview: boolean) => void;
 }): JSX.Element {
+  const current = marked !== undefined && marked.path === file.path && filesKey(marked) === filesKey(compared);
   const slash = file.path.lastIndexOf('/');
   return (
     <TreeItem

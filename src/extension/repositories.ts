@@ -43,7 +43,7 @@ export class Repositories implements vscode.Disposable {
   }
 
   /** The open repository holding `uri` and the repository-relative, `/`-separated path; tells the user when there is none. */
-  async locate(uri: vscode.Uri): Promise<{ readonly root: string; readonly path: string } | undefined> {
+  async locateOrInform(uri: vscode.Uri): Promise<{ readonly root: string; readonly path: string } | undefined> {
     await this.ready;
     const root = this.rootOf(uri);
     if (root === undefined) {

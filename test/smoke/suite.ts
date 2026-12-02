@@ -316,6 +316,8 @@ async function aMergeRowComparesWithTheChosenParent(repo: FixtureRepo): Promise<
     await pressFunctionKey(7); // End-of-file hint.
     await pressFunctionKey(7);
     await cursorReaches(await visibleEditor(revisionOf('/q2.txt')), 5);
+    await graphExtension().exports.revealCommit(repo.path, merge, 'q1.txt');
+    await viewReaches(`${picker}.selectedIndex === 1 && view.querySelector('.row.current .name')?.textContent === 'q1.txt'`, 'revealed file not marked against the chosen parent');
 
     await evaluateInView(`${row}.click()`);
     await evaluateInView(`${row}.click()`);
