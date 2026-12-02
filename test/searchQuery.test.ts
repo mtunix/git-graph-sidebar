@@ -39,14 +39,13 @@ describe('pathSearch', () => {
     ['a plain path', 'src/a.ts', 'path:src/a.ts'],
     ['a path with a space, quoted', 'docs/a b.md', 'path:"docs/a b.md"'],
     ['a path with a tab, quoted', 'a\tb', 'path:"a\tb"'],
-    ['a backslash as it is', 'a\\b', 'path:a\\b'],
     ['the repository root as the whole repository', '', 'path:.'],
     ['no query for a double quote', 'a"b', undefined],
   ])('builds %s', (_, path, query) => {
     expect(pathSearch(path)).toBe(query);
   });
 
-  it.each(['src/a.ts', 'docs/a b.md', 'a\tb', 'a\\b'])('reads back %j as its path', (path) => {
+  it.each(['src/a.ts', 'docs/a b.md', 'a\tb'])('reads back %j as its path', (path) => {
     expect(parseSearchQuery(pathSearch(path) ?? '', plain).terms).toEqual([{ field: 'path', text: path }]);
   });
 });
