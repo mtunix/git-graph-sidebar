@@ -37,6 +37,17 @@ export class Repositories implements vscode.Disposable {
     return this.shownRepository;
   }
 
+  /** The root of the open repository holding `uri`; undefined until `ready`. */
+  rootOf(uri: vscode.Uri): string | undefined {
+    return this.api?.getRepository(uri)?.rootUri.fsPath;
+  }
+
+  /** Shows `root`, an open repository, for a command that acts on it. */
+  switchTo(root: string): void {
+    this.selection.switchTo(root);
+    this.update();
+  }
+
   /** Lets the user pin a repository, or go back to following the selection with Auto. */
   async pick(): Promise<void> {
     const auto: vscode.QuickPickItem = { label: vscode.l10n.t('Auto'), description: vscode.l10n.t('Follows Source Control and the active editor') };
@@ -158,7 +169,7 @@ export class Repositories implements vscode.Disposable {
   }
 
   private editorRoot(editor: vscode.TextEditor | undefined): string | undefined {
-    return (editor === undefined ? null : this.api?.getRepository(editor.document.uri))?.rootUri.fsPath;
+    return editor === undefined ? undefined : this.rootOf(editor.document.uri);
   }
 
   /** No-op until built-in Git's repositories are known. */

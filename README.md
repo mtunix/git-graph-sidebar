@@ -22,6 +22,8 @@ Still read-only. It won't rebase anything behind your back.
   - **Filter** shows only the matches, as a graph of their own; **Show in Graph** jumps back to a commit.
   - **Search all branches** looks past the ref filter.
   - `↑` / `↓` recall earlier searches; `Esc` clears.
+- **File history**: **Open File History in Git Graph** on a file or folder (Explorer, editor, editor tab) filters the
+  graph to the commits that touched it, as a `path:` search.
 - **Row menus**: copy hash or message, open the commit on GitHub, GitLab, Bitbucket or Azure
   DevOps; open a file at that
   revision or as it is now, reveal it, copy its path.

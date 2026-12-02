@@ -72,8 +72,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [graphScroll, setGraphScroll] = useState<{ readonly top: number }>();
   // One focused row for whichever list is shown: graph and results key commits alike.
   const [focusedKey, setFocusedKey] = useState<string>();
-  // The message listener outlives renders; it calls the latest render's handler.
+  // The message listener outlives renders; it calls the latest render's handlers.
   const showHoverRequests = useRef<() => void>(undefined);
+  const showSearchRequests = useRef<(text: string) => void>(undefined);
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
@@ -157,6 +158,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'showHover':
           showHoverRequests.current?.();
+          break;
+        case 'showSearch':
+          showSearchRequests.current?.(message.text);
           break;
       }
     };
@@ -269,6 +273,11 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     }
     setSearchMode(mode);
     saveState({ searchMode: mode });
+  };
+
+  showSearchRequests.current = (text) => {
+    changeSearchMode('filter');
+    changeSearch({ ...search, text });
   };
 
   const showInGraph = (hash: string): void => {

@@ -181,6 +181,11 @@
         "command": "gitGraphSidebar.showHover",
         "title": "%command.showHover%",
         "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.openFileHistory",
+        "title": "%command.openFileHistory%",
+        "category": "%command.category%"
       }
     ],
     "menus": {
@@ -292,6 +297,10 @@
         {
           "command": "gitGraphSidebar.showHover",
           "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.openFileHistory",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -329,6 +338,27 @@
           "command": "gitGraphSidebar.copyRelativePath",
           "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == file",
           "group": "6_copypath@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "gitGraphSidebar.openFileHistory",
+          "when": "resourceScheme == file && gitOpenRepositoryCount != 0",
+          "group": "4_timeline@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gitGraphSidebar.openFileHistory",
+          "when": "resourceScheme == file && gitOpenRepositoryCount != 0",
+          "group": "4_timeline"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "gitGraphSidebar.openFileHistory",
+          "when": "resourceScheme == file && gitOpenRepositoryCount != 0",
+          "group": "4_timeline"
         }
       ]
     },

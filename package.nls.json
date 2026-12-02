@@ -23,5 +23,6 @@
   "command.openCurrentFile": "Open Current File",
   "command.revealFileInExplorer": "Reveal in Explorer",
   "command.copyRelativePath": "Copy Relative Path",
-  "command.showHover": "Show Hover"
+  "command.showHover": "Show Hover",
+  "command.openFileHistory": "Open File History in Git Graph"
 }
