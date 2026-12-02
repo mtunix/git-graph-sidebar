@@ -62,6 +62,16 @@ export function parseSearchQuery(text: string, options: SearchOptions): SearchQu
   return { terms, ...options };
 }
 
+/** The `path:` query for a repository-relative, `/`-separated path; undefined for a `"`, which the query syntax can't hold. */
+export function pathSearch(path: string): string | undefined {
+  if (path.includes('"')) {
+    return undefined;
+  }
+  // An empty value is no term; git reads `.` as the whole repository.
+  const value = path === '' ? '.' : path;
+  return /\s/.test(value) ? `path:"${value}"` : `path:${value}`;
+}
+
 /** Throws a RepeatedPrefixError, or a SyntaxError for an invalid regular expression. */
 export function compileSearchQuery(query: SearchQuery): CompiledSearch {
   const logTerms = new Map<LogPrefix, string>();

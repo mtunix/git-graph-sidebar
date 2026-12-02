@@ -44,6 +44,15 @@ export class RepositorySelection {
     }
   }
 
+  /** A command's target: replaces the pick, else is followed, so Auto stays Auto. */
+  switchTo(root: string): void {
+    if (this.chosen === undefined) {
+      this.follow(root);
+    } else {
+      this.pick(root);
+    }
+  }
+
   /** Undefined: Auto, which shows the followed repository. */
   pick(root: string | undefined): void {
     if (root === undefined || this.open.includes(root)) {

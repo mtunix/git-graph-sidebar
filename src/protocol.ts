@@ -390,6 +390,12 @@ export interface RevealCommitMessage {
   readonly hash: string;
 }
 
+/** Host → webview: a command's search; replaces the search box's text and runs it in Filter mode, as if typed. */
+export interface ShowSearchMessage {
+  readonly type: 'showSearch';
+  readonly text: string;
+}
+
 export type HostMessage =
   | RowsMessage
   | AppendRowsMessage
@@ -404,7 +410,8 @@ export type HostMessage =
   | EmptyStateMessage
   | GitErrorMessage
   | ShowHoverMessage
-  | RevealCommitMessage;
+  | RevealCommitMessage
+  | ShowSearchMessage;
 
 const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   rows: true,
@@ -421,6 +428,7 @@ const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   gitError: true,
   showHover: true,
   revealCommit: true,
+  showSearch: true,
 };
 
 /** Type only: the extension host is the webview's only sender. */

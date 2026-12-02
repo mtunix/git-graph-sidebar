@@ -19,6 +19,7 @@ import {
   type SetRefFilterMessage,
   type SettingsMessage,
   type ShowHoverMessage,
+  type ShowSearchMessage,
   type WebviewMessage,
 } from '../protocol';
 import { logError } from './log';
@@ -35,6 +36,8 @@ interface HostedView {
   /** Built-in Git's change events for the session's repository. */
   sessionSubscription: vscode.Disposable | undefined;
   rendered: boolean;
+  /** Since its page's `ready`; a page still loading, or hidden, drops messages. */
+  loaded: boolean;
 }
 
 /** Hosts each graph webview and pipes its messages to its own GraphSession for the shown repository. */
@@ -43,6 +46,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   static readonly viewIds = ['gitGraphSidebar.graph', 'gitGraphSidebar.activityBarGraph'] as const;
   /** In resolution order; the last one is live. */
   private readonly views = new Set<HostedView>();
+  /** `showSearch`'s search until its view's page is ready for it. */
+  private pendingSearch: { readonly viewId: string; readonly root: string; readonly text: string } | undefined;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -65,7 +70,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
 
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
     view.webview.options = { enableScripts: true, localResourceRoots: [this.dist] };
-    const hosted: HostedView = { view, session: undefined, sessionSubscription: undefined, rendered: false };
+    const hosted: HostedView = { view, session: undefined, sessionSubscription: undefined, rendered: false, loaded: false };
     this.views.add(hosted);
     view.webview.onDidReceiveMessage((raw: unknown) => {
       if (isTreeFocusMessage(raw)) {
@@ -86,11 +91,19 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
         if (typeof shown === 'string') {
           postEmptyState(view.webview, shown);
         }
+        hosted.loaded = true;
+        this.postPendingSearch(hosted);
       }
       if (message.type === 'search' && message.text.trim() !== '') {
         this.recordSearch(message.text);
       }
       return this.forward(hosted.session, message);
+    });
+    // Hidden without `retainContextWhenHidden`, the page is gone; shown again, it loads anew.
+    view.onDidChangeVisibility(() => {
+      if (!view.visible) {
+        hosted.loaded = false;
+      }
     });
     const positionListener = this.review.onDidChangePosition((position) => {
       hosted.session?.showReviewPosition(position);
@@ -131,6 +144,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     }
     webview.html = renderHtml(webview, this.dist, root);
     hosted.rendered = true;
+    hosted.loaded = false;
   }
 
   private get dist(): vscode.Uri {
@@ -200,6 +214,32 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   private postSearchHistory(webview: vscode.Webview): void {
     const message: SearchHistoryMessage = { type: 'searchHistory', entries: this.searchHistory };
     void webview.postMessage(message);
+  }
+
+  /** Shows `root`'s graph with `text` in the search box, run in Filter mode as if typed. */
+  async showSearch(root: string, text: string): Promise<void> {
+    this.repositories.switchTo(root);
+    const [scmView, activityBarView] = GraphViewProvider.viewIds;
+    const viewId = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('location') === 'activityBar' ? activityBarView : scmView;
+    this.pendingSearch = { viewId, root, text };
+    await vscode.commands.executeCommand(`${viewId}.focus`);
+    const hosted = [...this.views].find(({ view }) => view.viewType === viewId);
+    if (hosted !== undefined) {
+      this.postPendingSearch(hosted);
+    }
+  }
+
+  /** A page showing another repository by then drops the search: it was for the file's repository. */
+  private postPendingSearch(hosted: HostedView): void {
+    const pending = this.pendingSearch;
+    if (pending === undefined || !hosted.loaded || hosted.view.viewType !== pending.viewId) {
+      return;
+    }
+    this.pendingSearch = undefined;
+    if (hosted.session?.repositoryRoot === pending.root) {
+      const message: ShowSearchMessage = { type: 'showSearch', text: pending.text };
+      void hosted.view.webview.postMessage(message);
+    }
   }
 
   /** Forwards a row menu's command to the session of the view the menu opened in. */

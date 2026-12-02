@@ -555,6 +555,39 @@ async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// The Explorer's arguments: the clicked resource, then the selection. The launch opens no folder, so no Explorer item to click.
+async function openFileHistoryFiltersToTheFile(repo: FixtureRepo): Promise<void> {
+  const box = "view.querySelector('.search-field input')";
+  const filterToggle = `view.querySelector('.search-toggle[title="Filter"]')`;
+  const subjects = "[...view.querySelectorAll('.subject')].map((s) => s.textContent).join()";
+  const openFileHistory = (uri: vscode.Uri): Thenable<unknown> => vscode.commands.executeCommand('gitGraphSidebar.openFileHistory', uri, [uri]);
+  const other = await FixtureRepo.create();
+  try {
+    await repo.commit('history old', { files: { 'hist ory.txt': 'a\n' } });
+    await repo.commit('not history');
+    await repo.commit('history new', { files: { 'hist ory.txt': 'b\n' } });
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await viewReaches(subjectListed('history new'), 'commit not listed');
+    await evaluateInView(`${filterToggle}.getAttribute('aria-pressed') === 'true' && ${filterToggle}.click()`);
+
+    await openFileHistory(vscode.Uri.file(join(repo.path, 'hist ory.txt')));
+
+    await viewReaches(
+      `${box}.value === 'path:"hist ory.txt"' && ${filterToggle}.getAttribute('aria-pressed') === 'true' && ${subjects} === 'history new,history old'`,
+      "file's commits not filtered",
+    );
+    await other.commit('in other', { files: { 'o.txt': 'o\n' } });
+    await other.commit('not o');
+    await openInGit(other);
+    await openFileHistory(vscode.Uri.file(join(other.path, 'o.txt')));
+    await viewReaches(`${box}.value === 'path:o.txt' && ${subjects} === 'in other'`, "other repository's file not filtered");
+  } finally {
+    await evaluateInView(`(${box}.value = '', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+    await other.dispose();
+  }
+}
+
 // A hidden commit fails the reload's git log after the commits above it.
 async function aFailedReloadKeepsTheRowsUntilRetry(repo: FixtureRepo): Promise<void> {
   const hidden = await repo.commit('hidden');
@@ -710,6 +743,7 @@ export async function run(): Promise<void> {
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
     await thePickerSwitchesTheRepository();
+    await openFileHistoryFiltersToTheFile(viewRepo);
   } finally {
     await viewRepo.dispose();
   }

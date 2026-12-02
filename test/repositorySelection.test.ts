@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RepositorySelection } from '../src/core/repositorySelection';
 
-type Event = readonly ['opened' | 'closed' | 'follow', string] | readonly ['pick', string | undefined];
+type Event = readonly ['opened' | 'closed' | 'follow' | 'switchTo', string] | readonly ['pick', string | undefined];
 
 function run(events: readonly Event[]): RepositorySelection {
   const selection = new RepositorySelection();
@@ -28,6 +28,8 @@ describe('RepositorySelection', () => {
     ['the followed repository again for Auto', [['opened', '/a'], ['opened', '/b'], ['pick', '/b'], ['follow', '/a'], ['pick', undefined]], '/a'],
     ['the followed repository once the picked one closes', [['opened', '/a'], ['opened', '/b'], ['opened', '/c'], ['follow', '/c'], ['pick', '/b'], ['closed', '/b']], '/c'],
     ['no picked repository that is not open', [['opened', '/a'], ['pick', '/b'], ['opened', '/b']], '/a'],
+    ['the repository switched to over the picked one', [['opened', '/a'], ['opened', '/b'], ['pick', '/a'], ['switchTo', '/b']], '/b'],
+    ['the followed repository after a switch in Auto', [['opened', '/a'], ['opened', '/b'], ['switchTo', '/b'], ['follow', '/a']], '/a'],
   ])('shows %s', (_, events, current) => {
     expect(run(events).current).toBe(current);
   });
