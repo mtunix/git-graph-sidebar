@@ -1,8 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GraphSession } from '../src/core/graphSession';
+import { REGEX_BATCH_TIMEOUT_MS } from '../src/core/regexMatcher';
 import {
   GraphColor,
   PROTOCOL_VERSION,
@@ -192,6 +194,46 @@ describe('GraphSession search', () => {
     const results = resultsOf(message.id);
     expect(results).toMatchObject([{ rows: [], done: true }]);
     expect(errorMessage(results[0])).toMatch(/^Invalid regular expression: /);
+  });
+
+  describe('with a regular expression that backtracks for minutes', () => {
+    const slowSubject = `${'a'.repeat(30)}!`;
+    const slowPattern = '(a+)+$';
+
+    beforeEach(async () => {
+      await repo.commit(slowSubject);
+      start();
+    });
+
+    it('ends the search with the timeout as the search error, then answers the next search', async () => {
+      const message = searchMessage(slowPattern, { regex: true });
+
+      await session.handle(message);
+
+      expect(resultsOf(message.id).at(-1)).toEqual({
+        type: 'searchResults',
+        id: message.id,
+        rows: [],
+        done: true,
+        error: { regexTooSlow: true },
+        canSearchAllBranches: false,
+      });
+      expect(await found('a+!', { regex: true })).toEqual([slowSubject]);
+    });
+
+    it('stops matching once the next search supersedes it', async () => {
+      const first = searchMessage(slowPattern, { regex: true });
+      const started = performance.now();
+      const searching = session.handle(first);
+      // Long enough for git to print the commit and the worker to start matching it.
+      await setTimeout(500);
+
+      expect(await found('a+!', { regex: true })).toEqual([slowSubject]);
+      await searching;
+
+      expect(performance.now() - started).toBeLessThan(REGEX_BATCH_TIMEOUT_MS);
+      expect(resultsOf(first.id)).toEqual([{ type: 'searchResults', id: first.id, rows: [], done: false, canSearchAllBranches: false }]);
+    });
   });
 
   it('finds commits beyond the loaded pages', async () => {

@@ -40,6 +40,7 @@ describe('describeSearchResults', () => {
     oneResult: '1 result',
     results: '{0} results',
     repeatedSearchPrefix: 'Use {0} once',
+    regexTooSlow: 'Too slow',
   };
   const results = (count: number, done: boolean, error?: SearchError): SearchResults => ({
     id: 1,
@@ -56,6 +57,7 @@ describe('describeSearchResults', () => {
     ['a localised count of several', results(1200, true), '#1200 results'],
     ['the error over any count', results(2, true, { message: 'boom' }), 'boom'],
     ['a repeated prefix, with its colon', results(0, true, { repeatedPrefix: 'code' }), 'Use code: once'],
+    ['a regular expression too slow to match', results(2, true, { regexTooSlow: true }), 'Too slow'],
   ])('%s', (_, current, expected) => {
     expect(describeSearchResults(current, text, (count) => `#${String(count)}`)).toBe(expected);
   });

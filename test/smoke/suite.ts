@@ -314,6 +314,28 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
   }
 }
 
+// The regex worker is a bundle of its own, loaded from dist/.
+async function aRegexSearchMatchesInItsWorker(repo: FixtureRepo): Promise<void> {
+  const box = "view.querySelector('.search-field input')";
+  const regexToggle = `view.querySelector('.search-toggle[title="Use Regular Expression"]')`;
+  const typeSearch = (text: string): Promise<unknown> =>
+    evaluateInView(`(${box}.value = ${JSON.stringify(text)}, ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+  try {
+    await repo.commit('regex 42');
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await viewReaches(subjectListed('regex 42'), 'commit not listed');
+    await evaluateInView(`${regexToggle}.click()`);
+
+    await typeSearch('^regex \\d+$');
+
+    await viewReaches(`view.querySelector('.search-status')?.textContent.startsWith('1 result') && ${subjectListed('regex 42')}`, 'regex search not run');
+  } finally {
+    await evaluateInView(`${regexToggle}.getAttribute('aria-pressed') === 'true' && ${regexToggle}.click()`);
+    await typeSearch('');
+  }
+}
+
 // Global state outlives the run, so the test sets each layout through its command.
 async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<void> {
   const scm = vscode.workspace.getConfiguration('scm');
@@ -740,6 +762,7 @@ export async function run(): Promise<void> {
     await keysWalkTheTree(viewRepo);
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
+    await aRegexSearchMatchesInItsWorker(viewRepo);
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
     await thePickerSwitchesTheRepository();

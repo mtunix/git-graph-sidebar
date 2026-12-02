@@ -2,7 +2,8 @@ import type { SearchResultRow } from '../protocol';
 import { parseDecorations } from './decorations';
 import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
 import type { ISCMHistoryItem } from './laneLayout';
-import type { CompiledSearch, SearchCommit } from './searchQuery';
+import { RegexMatcher } from './regexMatcher';
+import type { CommitMatching, CompiledSearch, SearchCommit } from './searchQuery';
 
 /** A `git log` over the revisions' history, read in batches. */
 export interface HistoryWalk {
@@ -24,11 +25,11 @@ export interface SearchRunOptions extends HistoryWalk {
 const FIELDS = ['%H', '%s', '%b', '%an <%ae>', '%cn <%ce>', '%D', '%an', '%at'];
 
 /**
- * Streams the revisions' history, as limited by `logArgs`, through `matches`.
+ * Streams the revisions' history, as limited by `logArgs`, through `matching`.
  * Text matching runs here, not in `git log --grep/--author`, which can't AND "any field" terms.
  */
 export async function searchHistory(
-  { logArgs, matches }: CompiledSearch,
+  { logArgs, matching }: CompiledSearch,
   { gitPath, repositoryRoot, revisions, batchSize, signal, onMatches }: SearchRunOptions,
 ): Promise<void> {
   if (revisions.length === 0) {
@@ -37,24 +38,36 @@ export async function searchHistory(
   // Date order, not the graph's topo order, which reads the whole history before printing the first commit.
   const args = ['-z', '--decorate=full', `--format=${FIELDS.join('%x00')}`, '--stdin', ...logArgs];
   const log = new GitFieldStream(gitPath, repositoryRoot, 'log', args, signal, revisions.join('\n'));
+  const matcher = openMatcher(matching, signal);
   const batchFields = FIELDS.length * batchSize;
-  for (;;) {
-    const fields = await log.read(batchFields, FIELDS.length);
-    signal.throwIfAborted();
-    if (fields.length === 0) {
-      return;
-    }
-    const rows: SearchResultRow[] = [];
-    for (let i = 0; i + FIELDS.length <= fields.length; i += FIELDS.length) {
-      const { commit, row } = readRecord(fields.slice(i, i + FIELDS.length));
-      if (matches(commit)) {
-        rows.push(row);
+  try {
+    for (;;) {
+      const fields = await log.read(batchFields, FIELDS.length);
+      signal.throwIfAborted();
+      if (fields.length === 0) {
+        return;
+      }
+      const records: ReturnType<typeof readRecord>[] = [];
+      for (let i = 0; i + FIELDS.length <= fields.length; i += FIELDS.length) {
+        records.push(readRecord(fields.slice(i, i + FIELDS.length)));
+      }
+      const matched = await matcher.match(records.map(({ commit }) => commit));
+      const rows = records.filter((_, index) => matched[index]).map(({ row }) => row);
+      if (rows.length > 0) {
+        onMatches(rows);
       }
     }
-    if (rows.length > 0) {
-      onMatches(rows);
-    }
+  } finally {
+    matcher.close();
   }
+}
+
+/** Plain text can't backtrack: it matches on this thread, without a worker's start-up. */
+function openMatcher(matching: CommitMatching, signal: AbortSignal): Pick<RegexMatcher, 'match' | 'close'> {
+  if (matching.regex) {
+    return new RegexMatcher(matching.terms, signal);
+  }
+  return { match: (commits) => Promise.resolve(commits.map(matching.matches)), close: () => undefined };
 }
 
 /** What the query matches, and the row shown when it does. */

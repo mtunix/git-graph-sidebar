@@ -28,6 +28,7 @@ export function webviewStrings(): WebviewStrings {
     gitFailed: vscode.l10n.t('Git failed to read the history:'),
     retry: vscode.l10n.t('Retry'),
     repeatedSearchPrefix: vscode.l10n.t('Use {0} only once per search'),
+    regexTooSlow: vscode.l10n.t('The regular expression took too long to match'),
     searchAllBranches: vscode.l10n.t('Search all branches'),
     filterResults: vscode.l10n.t('Filter'),
     showInGraph: vscode.l10n.t('Show in Graph'),

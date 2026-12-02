@@ -36,8 +36,25 @@ export interface SearchCommit {
 export interface CompiledSearch {
   /** `git log` options, then `--` and the pathspecs. */
   readonly logArgs: readonly string[];
-  readonly matches: (commit: SearchCommit) => boolean;
+  readonly matching: CommitMatching;
 }
+
+/** All terms must match. A regex query's terms stay patterns, for a worker thread: one can backtrack for minutes. */
+export type CommitMatching =
+  | { readonly regex: false; readonly matches: (commit: SearchCommit) => boolean }
+  | { readonly regex: true; readonly terms: readonly RegexTerm[] };
+
+/** Matches when one of its patterns matches its field. */
+export type RegexTerm = readonly { readonly field: keyof SearchCommit; readonly pattern: RegExp }[];
+
+/** The commit fields each term matches. */
+const TERM_FIELDS: Readonly<Record<TextField, readonly (keyof SearchCommit)[]>> = {
+  hash: ['hash'],
+  author: ['author'],
+  committer: ['committer'],
+  msg: ['subject', 'body'],
+  any: ['hash', 'subject', 'body', 'author', 'committer'],
+};
 
 /** Git can't AND two values of a `LogPrefix`. */
 export class RepeatedPrefixError extends Error {
@@ -86,28 +103,21 @@ export function compileSearchQuery(query: SearchQuery): CompiledSearch {
       textTerms.push({ field, text });
     }
   }
-  const termMatchers = textTerms.map((term): ((commit: SearchCommit) => boolean) => {
-    const matches = textMatcher(term.text, query);
-    const hashMatches = hashPrefixMatcher(term.text, query.regex);
-    const msgMatches = (commit: SearchCommit): boolean => matches(commit.subject) || matches(commit.body);
-    switch (term.field) {
-      case 'hash':
-        return (commit) => hashMatches(commit.hash);
-      case 'author':
-        return (commit) => matches(commit.author);
-      case 'committer':
-        return (commit) => matches(commit.committer);
-      case 'msg':
-        return msgMatches;
-      case 'any':
-        return (commit) =>
-          hashMatches(commit.hash) || msgMatches(commit) || matches(commit.author) || matches(commit.committer);
-    }
+  const logArgs = toLogArgs(logTerms, query);
+  if (query.regex) {
+    const terms = textTerms.map(({ field, text }): RegexTerm => {
+      const pattern = new RegExp(text, query.matchCase ? '' : 'i');
+      const hashPattern = new RegExp(`^(?:${text})`, 'i');
+      return TERM_FIELDS[field].map((commitField) => ({ field: commitField, pattern: commitField === 'hash' ? hashPattern : pattern }));
+    });
+    return { logArgs, matching: { regex: true, terms } };
+  }
+  const termMatchers = textTerms.map(({ field, text }): ((commit: SearchCommit) => boolean) => {
+    const matches = textMatcher(text, query.matchCase);
+    const hashMatches = hashPrefixMatcher(text);
+    return (commit) => TERM_FIELDS[field].some((commitField) => (commitField === 'hash' ? hashMatches : matches)(commit[commitField]));
   });
-  return {
-    logArgs: toLogArgs(logTerms, query),
-    matches: (commit) => termMatchers.every((matches) => matches(commit)),
-  };
+  return { logArgs, matching: { regex: false, matches: (commit) => termMatchers.every((matches) => matches(commit)) } };
 }
 
 function isLogPrefix(field: SearchField): field is LogPrefix {
@@ -142,11 +152,7 @@ function startOfDay(date: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date} 00:00` : date;
 }
 
-function textMatcher(text: string, { matchCase, regex }: SearchOptions): (value: string) => boolean {
-  if (regex) {
-    const pattern = new RegExp(text, matchCase ? '' : 'i');
-    return (value) => pattern.test(value);
-  }
+function textMatcher(text: string, matchCase: boolean): (value: string) => boolean {
   if (matchCase) {
     return (value) => value.includes(text);
   }
@@ -155,11 +161,7 @@ function textMatcher(text: string, { matchCase, regex }: SearchOptions): (value:
 }
 
 /** Hex digits have no case; git prints them lowercase. */
-function hashPrefixMatcher(text: string, regex: boolean): (hash: string) => boolean {
-  if (regex) {
-    const pattern = new RegExp(`^(?:${text})`, 'i');
-    return (hash) => pattern.test(hash);
-  }
+function hashPrefixMatcher(text: string): (hash: string) => boolean {
   const prefix = text.toLowerCase();
   return (hash) => hash.startsWith(prefix);
 }

@@ -352,8 +352,9 @@ export interface CommitLinksMessage {
 /** A search result as the search streams it: a flat row without lanes. */
 export type SearchResultRow = Omit<CommitRow, 'graph'>;
 
-/** Why a search failed: git's or the regular expression engine's own message, or a prefix given twice that git takes once. */
-export type SearchError = { readonly message: string } | { readonly repeatedPrefix: string };
+/** Why a search failed: git's or the regular expression engine's own message, a prefix given twice that git takes once,
+ * or a regular expression that took too long to match. */
+export type SearchError = { readonly message: string } | { readonly repeatedPrefix: string } | { readonly regexTooSlow: true };
 
 /** Host → webview: matches found since the previous `searchResults` of the same search, newest first. */
 export interface SearchResultsMessage {
@@ -496,6 +497,7 @@ export const WEBVIEW_STRING_KEYS = [
   'gitFailed',
   'retry',
   'repeatedSearchPrefix',
+  'regexTooSlow',
   'searchAllBranches',
   'filterResults',
   'showInGraph',

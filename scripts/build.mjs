@@ -2,8 +2,11 @@ import * as esbuild from 'esbuild';
 
 await Promise.all([
   esbuild.build({
-    entryPoints: ['src/extension/extension.ts'],
-    outfile: 'dist/extension.js',
+    entryPoints: [
+      { in: 'src/extension/extension.ts', out: 'extension' },
+      { in: 'src/core/regexMatcherWorker.ts', out: 'regexMatcherWorker' },
+    ],
+    outdir: 'dist',
     bundle: true,
     platform: 'node',
     format: 'cjs',
