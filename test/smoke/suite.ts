@@ -225,6 +225,55 @@ async function f7InTheSidebarStartsTheReview(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// Real F7 on the expanded Outgoing row; the review steps across the range's files, diffed against the merge base.
+async function f7OnTheOutgoingRowReviewsItsRange(repo: FixtureRepo): Promise<void> {
+  try {
+    await repo.commit('pushed', { files: { 'o1.txt': TEN_LINES, 'o2.txt': TEN_LINES } });
+    // `origin` is the web remote of the row menu test.
+    await repo.addRemote('pushed');
+    await repo.push('pushed', 'main', { setUpstream: true });
+    await repo.commit('outgoing 1', { files: { 'o1.txt': TEN_LINES.replace('l4', 'L4') } });
+    const tip = await repo.commit('outgoing 2', { files: { 'o2.txt': TEN_LINES.replace('l7', 'L7') } });
+    const revisionOf = (path: string) => (uri: vscode.Uri) =>
+      uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(tip) && uri.query.includes('direction=outgoing');
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const row = "view.querySelector('.row.changes')";
+    await viewReaches(`${row}?.querySelector('.description')?.textContent === 'main'`, 'outgoing row not listed');
+    await evaluateInView("(rows => { rows.scrollTop = 0; rows.dispatchEvent(new Event('scroll')); })(view.querySelector('.rows'))");
+    await focusTree();
+    await evaluateInView(`${row}.click()`);
+    await viewReaches(`${row}.getAttribute('aria-expanded') === 'true' && view.querySelectorAll('.row.file').length === 2`, 'outgoing row not expanded');
+    await viewReaches(`${FOCUSED_ROW} === ${row}`, 'outgoing row not focused');
+
+    await pressFunctionKey(7);
+
+    await cursorReaches(await visibleEditor(revisionOf('/o1.txt')), 3);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, 'o1.txt (Outgoing Changes)');
+    const current = "view.querySelector('.row.current .name')?.textContent";
+    await viewReaches(`${current} === 'o1.txt'`, 'first file not marked');
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(revisionOf('/o2.txt')), 6);
+    await viewReaches(`${current} === 'o2.txt'`, 'next file not marked');
+
+    // A clicked diff has no review yet; F7 in it reads the range from its URI.
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await graphExtension().exports.handleMessage({ type: 'openDiff', direction: 'outgoing', path: 'o1.txt', preview: true });
+    const clicked = await visibleEditor(revisionOf('/o1.txt'));
+    // The view opens diffs keeping its own focus.
+    await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    clicked.selection = new vscode.Selection(0, 0, 0, 0);
+    await pressFunctionKey(7);
+    await cursorReaches(clicked, 3);
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(revisionOf('/o2.txt')), 6);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 // Types into the search box and presses Enter and Escape the way the input's own events reach the view.
 async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promise<void> {
   const input = "view.querySelector('.search-field input')";
@@ -562,7 +611,7 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
 
     // The view's session belongs to the first test's repository, so the diff opens the way the session opens it.
-    await openDiff(toDiffRequest(repo.path, hash, parent, { status: 'M', path: 'a.txt' }, true));
+    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent }, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
     assert.ok(await waitForChangeButtons(true), 'no change buttons in the title of an extension diff');
     a.selection = new vscode.Selection(0, 0, 0, 0);
@@ -623,7 +672,7 @@ async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
     });
     await openInGit(repo);
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
-    await openDiff(toDiffRequest(repo.path, hash, parent, { status: 'M', path: 'a.txt' }, true));
+    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent }, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
     a.selection = new vscode.Selection(2, 0, 2, 0);
     await sleep(500);
@@ -659,6 +708,7 @@ export async function run(): Promise<void> {
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
+    await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
     await thePickerSwitchesTheRepository();
   } finally {
     await viewRepo.dispose();

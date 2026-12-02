@@ -9,7 +9,8 @@ Still read-only. It won't rebase anything behind your back.
 
 - **Commit graph** with branch lanes, merges and ref badges, drawn like VS Code's own Source Control Graph. Loads more
   history as you scroll.
-- **Incoming and outgoing changes** against the current branch's upstream.
+- **Incoming and outgoing changes** against the current branch's upstream; expand them for the files changed since the
+  merge base, diffed and stepped through like a commit's.
 - **Commit details**: hover a row (or `Ctrl+K Ctrl+I`) for author, committer, date and full message; expand it for the
   changed files, as a list or a tree.
 - **Diffs**: click a file to open it against its parent. `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) step through

@@ -1,17 +1,18 @@
-import type { FileChange } from '../protocol';
+import type { ChangesDirection, FileChange } from '../protocol';
+import type { Comparison } from './revision';
 
-/** The file of a commit a review shows. */
+/** The file of a commit, or of a changes row's range, a review shows. */
 export interface ReviewPosition {
   readonly repositoryRoot: string;
+  /** The commit, or the range's tip. */
   readonly commit: string;
+  readonly direction?: ChangesDirection;
   readonly path: string;
 }
 
 /** A review to open at file `index` of `files`, at its first change. */
-export interface ReviewStart {
+export interface ReviewStart extends Comparison {
   readonly repositoryRoot: string;
-  readonly commit: string;
-  readonly parent: string | undefined;
   /** In sidebar order. */
   readonly files: readonly FileChange[];
   readonly index: number;

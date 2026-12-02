@@ -1,17 +1,22 @@
 import type { FileChange } from '../protocol';
 import { runGit } from './git';
+import type { Comparison } from './revision';
 
-export interface CommitFiles {
-  /** First parent; undefined for a root commit. */
-  readonly parent: string | undefined;
+export interface ComparedFiles extends Comparison {
   readonly files: readonly FileChange[];
 }
 
 /** Changes of `hash` against its first parent (root commits: against the empty tree), with renames. */
-export async function readCommitFiles(gitPath: string, cwd: string, hash: string, signal: AbortSignal): Promise<CommitFiles> {
+export async function readCommitFiles(gitPath: string, cwd: string, hash: string, signal: AbortSignal): Promise<ComparedFiles> {
   const [, parent] = (await runGit(gitPath, cwd, 'rev-list', ['--parents', '--max-count=1', hash, '--'], signal)).trim().split(' ');
-  const diffArgs = ['--no-commit-id', '-r', '-z', '-M', '--raw', '--numstat', ...(parent === undefined ? ['--root', hash] : [parent, hash]), '--'];
-  return { parent, files: parseRawNumstat(await runGit(gitPath, cwd, 'diff-tree', diffArgs, signal)) };
+  return readComparedFiles(gitPath, cwd, { commit: hash, base: parent }, signal);
+}
+
+/** Changes of `comparison.commit` against its base (none: the empty tree), with renames. */
+export async function readComparedFiles(gitPath: string, cwd: string, comparison: Comparison, signal: AbortSignal): Promise<ComparedFiles> {
+  const { commit, base } = comparison;
+  const diffArgs = ['--no-commit-id', '-r', '-z', '-M', '--raw', '--numstat', ...(base === undefined ? ['--root', commit] : [base, commit]), '--'];
+  return { ...comparison, files: parseRawNumstat(await runGit(gitPath, cwd, 'diff-tree', diffArgs, signal)) };
 }
 
 /** `-z --raw --numstat`: raw records (status, one path or a rename's two), then one numstat record per raw record,

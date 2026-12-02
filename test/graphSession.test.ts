@@ -535,7 +535,7 @@ describe('GraphSession', () => {
         {
           repositoryRoot: repo.path,
           commit: hash,
-          parent,
+          base: parent,
           files: [expect.objectContaining({ path: 'a.txt' }), expect.objectContaining({ path: 'b.txt' })],
           index: 1,
         },
@@ -573,6 +573,12 @@ describe('GraphSession', () => {
       session.showReviewPosition(position(repo.path));
 
       expect(messages).toEqual([{ type: 'reviewFile', file: { hash: 'c'.repeat(40), path: 'a.txt' } }]);
+    });
+
+    it('shows the review file of a range by its direction', () => {
+      session.showReviewPosition({ ...position(repo.path), direction: 'incoming' });
+
+      expect(messages).toEqual([{ type: 'reviewFile', file: { direction: 'incoming', path: 'a.txt' } }]);
     });
 
     it('shows no review file for a review in another repository', () => {
@@ -765,6 +771,7 @@ describe('GraphSession', () => {
     ['an unknown message type', { type: 'unknown', protocolVersion: PROTOCOL_VERSION }],
     ['null', null],
     ['an expandCommit whose hash is not an object name', { type: 'expandCommit', hash: '--output=/tmp/x' }],
+    ['an expandCommit of neither incoming nor outgoing changes', { type: 'expandCommit', direction: 'sideways' }],
     ['an openDiff whose hash is not an object name', { type: 'openDiff', hash: 'HEAD', path: 'a.txt', preview: true }],
     ['an openDiff whose preview is not a boolean', { type: 'openDiff', hash: '0'.repeat(40), path: 'a.txt', preview: 'yes' }],
     ['a loadCommitDetails whose hash is not an object name', { type: 'loadCommitDetails', hash: '--output=/tmp/x' }],
@@ -1518,6 +1525,132 @@ describe('GraphSession', () => {
         await session.handle(ready);
 
         expect(labels()).toEqual(['local', 'upstream', 'incoming origin/main', 'root']);
+      });
+    });
+
+    describe('files', () => {
+      let root: string;
+      let upstream: string;
+      let local: string;
+
+      /** origin/main renames, deletes and adds on top of `root`; main, behind it, adds and edits. */
+      beforeEach(async () => {
+        root = await repo.commit('root', { files: { 'old.txt': 'r\nr\nr\nr\n', 'gone.txt': 'g\n', 'mod.txt': 'a\n' } });
+        await repo.addRemote('origin');
+        await repo.push('origin', 'main', { setUpstream: true });
+        await repo.commit('upstream 1', { renames: { 'old.txt': 'new.txt' } });
+        upstream = await repo.commit('upstream 2', { files: { 'gone.txt': null, 'in.txt': 'i\n' } });
+        await repo.push('origin', 'main');
+        await repo.git('reset', '--quiet', '--hard', root);
+        await repo.commit('local 1', { files: { 'out.txt': 'o\n' } });
+        local = await repo.commit('local 2', { files: { 'mod.txt': 'b\n' } });
+        start(200);
+        await session.handle(ready);
+        messages.length = 0;
+      });
+
+      it('lists the files of the incoming range, merge base to upstream', async () => {
+        await session.handle({ type: 'expandCommit', direction: 'incoming' });
+
+        expect(messages).toEqual([
+          {
+            type: 'commitFiles',
+            direction: 'incoming',
+            files: [
+              { status: 'D', path: 'gone.txt', lines: { added: 0, removed: 1 } },
+              { status: 'A', path: 'in.txt', lines: { added: 1, removed: 0 } },
+              { status: 'R', oldPath: 'old.txt', path: 'new.txt', lines: { added: 0, removed: 0 } },
+            ],
+          },
+        ]);
+      });
+
+      it('lists the files of the outgoing range, merge base to HEAD', async () => {
+        await session.handle({ type: 'expandCommit', direction: 'outgoing' });
+
+        expect(messages).toEqual([
+          {
+            type: 'commitFiles',
+            direction: 'outgoing',
+            files: [
+              { status: 'M', path: 'mod.txt', lines: { added: 1, removed: 1 } },
+              { status: 'A', path: 'out.txt', lines: { added: 1, removed: 0 } },
+            ],
+          },
+        ]);
+      });
+
+      it('lists the files of the range a commit moved it to', async () => {
+        await session.handle({ type: 'expandCommit', direction: 'outgoing' });
+        await repo.commit('local 3', { files: { 'more.txt': 'm\n' } });
+        await session.repositoryChanged();
+        messages.length = 0;
+
+        await session.handle({ type: 'expandCommit', direction: 'outgoing' });
+
+        expect(messages).toEqual([
+          {
+            type: 'commitFiles',
+            direction: 'outgoing',
+            files: [expect.objectContaining({ path: 'mod.txt' }), expect.objectContaining({ path: 'more.txt' }), expect.objectContaining({ path: 'out.txt' })],
+          },
+        ]);
+      });
+
+      it('drops the files of a range whose history a reload replaced while reading them', async () => {
+        const expanding = session.handle({ type: 'expandCommit', direction: 'outgoing' });
+        await Promise.all([expanding, session.refresh()]);
+
+        expect(messages.filter((message) => message.type === 'commitFiles')).toEqual([]);
+      });
+
+      it('diffs a file of a range between the merge base and the tip, naming the range on the right', async () => {
+        await session.handle({ type: 'openDiff', direction: 'incoming', path: 'new.txt', preview: true });
+
+        expect(diffs).toEqual([
+          {
+            commit: upstream,
+            left: { repositoryRoot: repo.path, revision: root, path: 'old.txt' },
+            right: { repositoryRoot: repo.path, revision: upstream, path: 'new.txt', direction: 'incoming', base: root },
+            preview: true,
+          },
+        ]);
+      });
+
+      it('names the range on the empty right side of a deleted file', async () => {
+        await session.handle({ type: 'openDiff', direction: 'incoming', path: 'gone.txt', preview: true });
+
+        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'gone.txt', commit: upstream, direction: 'incoming', base: root });
+      });
+
+      it("starts the review of a range at the focused file, among the range's files", async () => {
+        await session.handle({ type: 'startReview', direction: 'outgoing', path: 'out.txt' });
+
+        expect(reviews).toEqual([
+          {
+            repositoryRoot: repo.path,
+            commit: local,
+            base: root,
+            direction: 'outgoing',
+            files: [expect.objectContaining({ path: 'mod.txt' }), expect.objectContaining({ path: 'out.txt' })],
+            index: 1,
+          },
+        ]);
+      });
+
+      it('opens a file of a range as of its tip', async () => {
+        await session.handle({ type: 'openFile', direction: 'outgoing', path: 'mod.txt', at: 'revision' });
+
+        expect(shown).toEqual([
+          { kind: 'revision', file: { repositoryRoot: repo.path, revision: local, path: 'mod.txt', direction: 'outgoing', base: root } },
+        ]);
+      });
+
+      it('rejects a path the range does not change', async () => {
+        await expect(session.handle({ type: 'copyPath', direction: 'incoming', path: 'out.txt' })).rejects.toThrow(
+          'out.txt is not changed by the incoming changes',
+        );
+        expect(copied).toEqual([]);
       });
     });
 

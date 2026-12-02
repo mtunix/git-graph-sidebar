@@ -167,6 +167,7 @@ body {
 }
 
 .row.commit,
+.row.changes,
 .row.file {
   cursor: pointer;
 }

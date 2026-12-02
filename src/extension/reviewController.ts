@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { readChangeLines } from '../core/changeLines';
-import { readCommitFiles } from '../core/commitFiles';
-import { fromRevisionUri, REVISION_SCHEME, shortHash, toDiffRequest, toRevisionUri } from '../core/revision';
+import { readCommitFiles, readComparedFiles, type ComparedFiles } from '../core/commitFiles';
+import { fromRevisionUri, REVISION_SCHEME, shortHash, toDiffRequest, toRevisionUri, type Comparison, type RevisionFile } from '../core/revision';
 import {
   openAt,
   step,
@@ -13,22 +13,18 @@ import {
   type ReviewState,
   type ReviewStep,
 } from '../core/reviewNavigator';
-import type { FileChange } from '../protocol';
 import { logError } from './log';
-import { openDiff } from './openDiff';
+import { openDiff, rangeName } from './openDiff';
 import { gitApi, isOpenRepository } from './repositories';
 
 const HINT_MS = 3000;
 
-interface ReviewedCommit {
+interface ReviewedChanges extends ComparedFiles {
   readonly repositoryRoot: string;
   readonly gitPath: string;
-  readonly commit: string;
-  readonly parent: string | undefined;
-  readonly files: readonly FileChange[];
 }
 
-interface Review extends ReviewedCommit {
+interface Review extends ReviewedChanges {
   /** The diff's modified side, as `Uri.toString()`. */
   readonly uri: string;
   readonly state: ReviewState;
@@ -95,11 +91,11 @@ export class ReviewController implements vscode.Disposable {
   }
 
   /** Opens file `index` at its first change; F7 in the sidebar. */
-  start({ repositoryRoot, commit, parent, files, index }: ReviewStart): Promise<void> {
+  start({ index, ...review }: ReviewStart): Promise<void> {
     return this.enqueue(async () => {
       const gitPath = (await gitApi()).git.path;
       this.clearHint();
-      await this.openFile({ repositoryRoot, gitPath, commit, parent, files }, index, 'first');
+      await this.openFile({ ...review, gitPath }, index, 'first');
     });
   }
 
@@ -162,8 +158,8 @@ export class ReviewController implements vscode.Disposable {
       return this.review;
     }
     const file = fromRevisionUri(editor.document.uri);
-    const commit = file?.revision ?? file?.commit;
-    if (file === undefined || commit === undefined) {
+    const shown = file === undefined ? undefined : shownComparison(file);
+    if (file === undefined || shown === undefined) {
       return undefined;
     }
     const git = await gitApi();
@@ -173,17 +169,22 @@ export class ReviewController implements vscode.Disposable {
     }
     const { repositoryRoot } = file;
     const gitPath = git.git.path;
-    const { parent, files } = await readCommitFiles(gitPath, repositoryRoot, commit, this.abort.signal);
+    const { commit, direction, base } = shown;
+    const compared =
+      direction === undefined
+        ? await readCommitFiles(gitPath, repositoryRoot, commit, this.abort.signal)
+        : await readComparedFiles(gitPath, repositoryRoot, { commit, direction, base }, this.abort.signal);
+    const { files } = compared;
     const index = files.findIndex((f) => f.path === file.path);
     const change = files[index];
     if (change === undefined) {
       return undefined;
     }
-    const changes = await readChangeLines(gitPath, repositoryRoot, commit, parent, change, this.abort.signal);
+    const changes = await readChangeLines(gitPath, repositoryRoot, compared, change, this.abort.signal);
     this.clearHint();
     const paths = files.map((f) => f.path);
     const state: ReviewState = { paths, index, changes, cursorLine: editor.selection.active.line + 1, hint: undefined };
-    return { repositoryRoot, gitPath, commit, parent, files, uri, state };
+    return { ...compared, repositoryRoot, gitPath, uri, state };
   }
 
   private async apply(editor: vscode.TextEditor, { state, effect }: ReviewStep): Promise<void> {
@@ -211,15 +212,15 @@ export class ReviewController implements vscode.Disposable {
     }
   }
 
-  private async openFile(review: ReviewedCommit, index: number, at: FileEnd): Promise<void> {
+  private async openFile(review: ReviewedChanges, index: number, at: FileEnd): Promise<void> {
     const file = review.files[index];
     if (file === undefined) {
       return;
     }
-    const { gitPath, repositoryRoot, commit, parent, files } = review;
-    const changes = await readChangeLines(gitPath, repositoryRoot, commit, parent, file, this.abort.signal);
+    const { gitPath, repositoryRoot, files } = review;
+    const changes = await readChangeLines(gitPath, repositoryRoot, review, file, this.abort.signal);
     const { state } = openAt(files.map((f) => f.path), index, changes, at);
-    const diff = toDiffRequest(repositoryRoot, commit, parent, file, true);
+    const diff = toDiffRequest(repositoryRoot, review, file, true);
     this.review = { ...review, uri: vscode.Uri.from(toRevisionUri(diff.right)).toString(), state };
     const position = new vscode.Position(state.cursorLine - 1, 0);
     await openDiff(diff, { selection: new vscode.Range(position, position) });
@@ -227,7 +228,7 @@ export class ReviewController implements vscode.Disposable {
 
   private showHint(editor: vscode.TextEditor, line: number, hint: Hint): void {
     this.clearHint();
-    const text = hintText(hint, this.review?.commit ?? '');
+    const text = hintText(hint, this.review ?? { commit: '', base: undefined });
     const end = editor.document.validatePosition(new vscode.Position(line - 1, Number.MAX_SAFE_INTEGER));
     editor.setDecorations(this.decoration, [{ range: new vscode.Range(end, end), renderOptions: { after: { contentText: text } } }]);
     const status = vscode.window.setStatusBarMessage(text);
@@ -256,9 +257,11 @@ function shownFile(previous: ShownFile | undefined): ShownFile | undefined {
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
   if (input instanceof vscode.TabInputTextDiff) {
     const file = fromRevisionUri(input.modified);
-    const commit = file?.revision ?? file?.commit;
-    if (file !== undefined && commit !== undefined) {
-      return { uri: input.modified.toString(), position: { repositoryRoot: file.repositoryRoot, commit, path: file.path } };
+    const shown = file === undefined ? undefined : shownComparison(file);
+    if (file !== undefined && shown !== undefined) {
+      const { commit, direction } = shown;
+      const position = { repositoryRoot: file.repositoryRoot, commit, path: file.path, ...(direction === undefined ? {} : { direction }) };
+      return { uri: input.modified.toString(), position };
     }
   }
   const open = vscode.window.tabGroups.all.some((group) =>
@@ -287,15 +290,25 @@ function moveCursor(editor: vscode.TextEditor, line: number): Echo | undefined {
   return echo;
 }
 
-function hintText(hint: Hint, commit: string): string {
+/** The commit or range a diff's right side shows; `base` is a range's only: a commit's is its first parent, to look up. */
+function shownComparison(file: RevisionFile): (Omit<Comparison, 'base'> & { readonly base?: string }) | undefined {
+  const commit = file.revision ?? file.commit;
+  if (commit === undefined) {
+    return undefined;
+  }
+  const { direction, base } = file;
+  return { commit, ...(direction === undefined ? {} : { direction }), ...(base === undefined ? {} : { base }) };
+}
+
+function hintText(hint: Hint, { commit, direction }: Comparison): string {
   switch (hint.kind) {
     case 'endOfFile':
       return vscode.l10n.t('End of file — press F7 again for next file: {0}', hint.nextPath);
     case 'startOfFile':
       return vscode.l10n.t('Start of file — press Shift+F7 again for previous file: {0}', hint.previousPath);
     case 'endOfCommit':
-      return vscode.l10n.t('End of commit {0}', shortHash(commit));
+      return direction === undefined ? vscode.l10n.t('End of commit {0}', shortHash(commit)) : vscode.l10n.t('End of {0}', rangeName(direction));
     case 'startOfCommit':
-      return vscode.l10n.t('Start of commit {0}', shortHash(commit));
+      return direction === undefined ? vscode.l10n.t('Start of commit {0}', shortHash(commit)) : vscode.l10n.t('Start of {0}', rangeName(direction));
   }
 }

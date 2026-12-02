@@ -14,13 +14,28 @@ export interface CommitRow {
 
 /** The built-in graph's summary row: outgoing directly above HEAD, incoming directly above the merge base with the upstream. */
 export interface ChangesRow {
-  readonly direction: 'incoming' | 'outgoing';
+  readonly direction: ChangesDirection;
   /** Incoming: the upstream's name; outgoing: the current branch's. */
   readonly ref: string;
   readonly graph: RowGraph;
 }
 
 export type HistoryRow = CommitRow | ChangesRow;
+
+/** Incoming: merge base to upstream; outgoing: merge base to the current branch. */
+export type ChangesDirection = 'incoming' | 'outgoing';
+
+export function isChangesDirection(value: unknown): value is ChangesDirection {
+  return value === 'incoming' || value === 'outgoing';
+}
+
+/** What a file list belongs to: a commit, or a changes row's range. */
+export type FilesOwner = { readonly hash: string } | { readonly direction: ChangesDirection };
+
+/** `owner` as messages address it, without the rest of its row or message. */
+export function filesOwner(owner: FilesOwner): FilesOwner {
+  return 'hash' in owner ? { hash: owner.hash } : { direction: owner.direction };
+}
 
 /** A branch or tag pointing at a commit. */
 export interface CommitRef {
@@ -73,7 +88,7 @@ export interface RowGraph {
   readonly curves: readonly GraphCurve[];
 }
 
-/** A file changed by a commit against its first parent. */
+/** A file changed by a commit against its first parent, or across a changes row's range. */
 export interface FileChange {
   readonly status: 'A' | 'M' | 'D' | 'R';
   /** Repository-relative, `/`-separated; the new path of a rename. */
@@ -114,19 +129,15 @@ export interface LoadNextPageMessage {
   readonly type: 'loadNextPage';
 }
 
-/** Webview → host: needs the changed files of a commit. */
-export interface ExpandCommitMessage {
-  readonly type: 'expandCommit';
-  readonly hash: string;
-}
+/** Webview → host: needs the changed files of a commit or changes row. */
+export type ExpandCommitMessage = { readonly type: 'expandCommit' } & FilesOwner;
 
-/** Webview → host: open the diff of one file of a commit; `preview` reuses the preview tab. */
-export interface OpenDiffMessage {
+/** Webview → host: open the diff of one file of a commit or changes row; `preview` reuses the preview tab. */
+export type OpenDiffMessage = {
   readonly type: 'openDiff';
-  readonly hash: string;
   readonly path: string;
   readonly preview: boolean;
-}
+} & FilesOwner;
 
 /** What the graph draws: Auto (current branch, its upstream and base), All, or full ref names like `refs/heads/main`. */
 export type RefFilter = 'auto' | 'all' | readonly string[];
@@ -149,12 +160,11 @@ export interface CopyHashMessage {
   readonly hash: string;
 }
 
-/** Webview → host: F7 on a row; review the commit from `path`, or from its first file. */
-export interface StartReviewMessage {
+/** Webview → host: F7 on a row; review the commit or changes row from `path`, or from its first file. */
+export type StartReviewMessage = {
   readonly type: 'startReview';
-  readonly hash: string;
   readonly path?: string;
-}
+} & FilesOwner;
 
 /** Webview → extension glue, not the session: whether the view's tree holds keyboard focus; VS Code tracks none inside webviews. */
 export interface TreeFocusMessage {
@@ -172,27 +182,24 @@ export interface CopyMessageMessage {
   readonly hash: string;
 }
 
-/** Webview → host: open one file of a commit as of the commit, or its working-tree copy. */
-export interface OpenFileMessage {
+/** Webview → host: open one file of a commit as of the commit (a range: as of its tip), or its working-tree copy. */
+export type OpenFileMessage = {
   readonly type: 'openFile';
-  readonly hash: string;
   readonly path: string;
   readonly at: 'revision' | 'workingTree';
-}
+} & FilesOwner;
 
-/** Webview → host: show the working-tree copy of one file of a commit in the Explorer. */
-export interface RevealFileMessage {
+/** Webview → host: show the working-tree copy of one file of a commit or changes row in the Explorer. */
+export type RevealFileMessage = {
   readonly type: 'revealFile';
-  readonly hash: string;
   readonly path: string;
-}
+} & FilesOwner;
 
-/** Webview → host: put the repository-relative path of one file of a commit on the clipboard. */
-export interface CopyPathMessage {
+/** Webview → host: put the repository-relative path of one file of a commit or changes row on the clipboard. */
+export type CopyPathMessage = {
   readonly type: 'copyPath';
-  readonly hash: string;
   readonly path: string;
-}
+} & FilesOwner;
 
 /** Webview → host: open a commit's page on the web UI of the repository's linked remote. */
 export interface OpenCommitOnRemoteMessage {
@@ -269,12 +276,11 @@ export interface AppendRowsMessage {
   readonly rows: readonly HistoryRow[];
 }
 
-/** Host → webview: a commit's changed files, in the order the view lists them. */
-export interface CommitFilesMessage {
+/** Host → webview: a commit's or changes row's changed files, in the order the view lists them. */
+export type CommitFilesMessage = {
   readonly type: 'commitFiles';
-  readonly hash: string;
   readonly files: readonly FileChange[];
-}
+} & FilesOwner;
 
 /** Host → webview: the hover details of a commit. */
 export interface CommitDetailsMessage {
@@ -316,7 +322,7 @@ export interface SettingsMessage {
 /** Host → webview: the file the review shows; absent when no review is open in this repository. */
 export interface ReviewFileMessage {
   readonly type: 'reviewFile';
-  readonly file?: { readonly hash: string; readonly path: string };
+  readonly file?: { readonly path: string } & FilesOwner;
 }
 
 /** Why the view shows no repository: none is open, or there is no git binary. */
@@ -427,22 +433,31 @@ export function isHostMessage(value: unknown): value is HostMessage {
 export type RowMenuContext =
   /** `openOnRemote`: the `when` of Open Commit on Remote. */
   | { readonly webviewSection: 'commit'; readonly hash: string; readonly openOnRemote?: true }
-  | { readonly webviewSection: 'file'; readonly hash: string; readonly path: string };
+  | ({ readonly webviewSection: 'file'; readonly path: string } & FilesOwner);
 
 /** The argument VS Code passes a row menu's command; type only, the session validates hash and path. */
 export function parseRowMenuCommand(context: unknown): { readonly webview: string; readonly row: RowMenuContext } | undefined {
-  if (typeof context !== 'object' || context === null || !('webview' in context) || typeof context.webview !== 'string') {
+  if (typeof context !== 'object' || context === null || !('webview' in context) || typeof context.webview !== 'string' || !('webviewSection' in context)) {
     return undefined;
   }
-  if (!('hash' in context) || typeof context.hash !== 'string' || !('webviewSection' in context)) {
-    return undefined;
+  const { webview } = context;
+  if (context.webviewSection === 'commit' && 'hash' in context && typeof context.hash === 'string') {
+    return { webview, row: { webviewSection: 'commit', hash: context.hash } };
   }
-  const { webview, hash } = context;
-  if (context.webviewSection === 'commit') {
-    return { webview, row: { webviewSection: 'commit', hash } };
+  const owner = filesOwnerOf(context, (hash: unknown): hash is string => typeof hash === 'string');
+  if (context.webviewSection === 'file' && owner !== undefined && 'path' in context && typeof context.path === 'string') {
+    return { webview, row: { webviewSection: 'file', ...owner, path: context.path } };
   }
-  if (context.webviewSection === 'file' && 'path' in context && typeof context.path === 'string') {
-    return { webview, row: { webviewSection: 'file', hash, path: context.path } };
+  return undefined;
+}
+
+/** The hash, or else the direction, of `value`. */
+function filesOwnerOf(value: object, isHash: (hash: unknown) => hash is string): FilesOwner | undefined {
+  if ('hash' in value) {
+    return isHash(value.hash) ? { hash: value.hash } : undefined;
+  }
+  if ('direction' in value && isChangesDirection(value.direction)) {
+    return { direction: value.direction };
   }
   return undefined;
 }
@@ -484,7 +499,7 @@ export function isObjectName(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 }
 
-const HASH_ONLY_TYPES = ['expandCommit', 'loadCommitDetails', 'copyHash', 'copyMessage', 'openCommitOnRemote', 'showInGraph'] as const;
+const HASH_ONLY_TYPES = ['loadCommitDetails', 'copyHash', 'copyMessage', 'openCommitOnRemote', 'showInGraph'] as const;
 
 /** A message type that carries only a commit's hash. */
 function isHashOnlyType(type: unknown): type is (typeof HASH_ONLY_TYPES)[number] {
@@ -502,34 +517,34 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     if (isHashOnlyType(value.type) && 'hash' in value && isObjectName(value.hash)) {
       return { type: value.type, hash: value.hash };
     }
-    if (
-      value.type === 'openDiff' &&
-      'hash' in value &&
-      isObjectName(value.hash) &&
-      'path' in value &&
-      typeof value.path === 'string' &&
-      'preview' in value &&
-      typeof value.preview === 'boolean'
-    ) {
-      return { type: 'openDiff', hash: value.hash, path: value.path, preview: value.preview };
+    const owner = filesOwnerOf(value, isObjectName);
+    if (value.type === 'expandCommit' && owner !== undefined) {
+      return { type: 'expandCommit', ...owner };
     }
-    if ('hash' in value && isObjectName(value.hash) && 'path' in value && typeof value.path === 'string') {
-      if (value.type === 'openFile' && 'at' in value && (value.at === 'revision' || value.at === 'workingTree')) {
-        return { type: 'openFile', hash: value.hash, path: value.path, at: value.at };
+    if (owner !== undefined && 'path' in value && typeof value.path === 'string') {
+      const { path } = value;
+      if (value.type === 'openDiff' && 'preview' in value && typeof value.preview === 'boolean') {
+        return { type: 'openDiff', ...owner, path, preview: value.preview };
       }
-      if (value.type === 'revealFile' || value.type === 'copyPath') {
-        return { type: value.type, hash: value.hash, path: value.path };
+      if (value.type === 'openFile' && 'at' in value && (value.at === 'revision' || value.at === 'workingTree')) {
+        return { type: 'openFile', ...owner, path, at: value.at };
+      }
+      if (value.type === 'revealFile') {
+        return { type: 'revealFile', ...owner, path };
+      }
+      if (value.type === 'copyPath') {
+        return { type: 'copyPath', ...owner, path };
       }
     }
     if (value.type === 'setRefFilter' && 'filter' in value && isRefFilter(value.filter)) {
       return { type: 'setRefFilter', filter: value.filter };
     }
-    if (value.type === 'startReview' && 'hash' in value && isObjectName(value.hash)) {
+    if (value.type === 'startReview' && owner !== undefined) {
       if (!('path' in value)) {
-        return { type: 'startReview', hash: value.hash };
+        return { type: 'startReview', ...owner };
       }
       if (typeof value.path === 'string') {
-        return { type: 'startReview', hash: value.hash, path: value.path };
+        return { type: 'startReview', ...owner, path: value.path };
       }
     }
     if (
