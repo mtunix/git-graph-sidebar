@@ -123,7 +123,7 @@ export class GraphSession {
   private shownChanges: ShownChanges;
   private searchAbort = new AbortController();
   private searchRun: SearchRun | undefined;
-  // By hash, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
+  // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
   /** As last posted since the view's `ready`. */
@@ -181,8 +181,9 @@ export class GraphSession {
     if (position?.repositoryRoot !== this.options.repositoryRoot) {
       this.reviewFile = { type: 'reviewFile' };
     } else {
-      const { commit, direction, path } = position;
-      this.reviewFile = { type: 'reviewFile', file: direction === undefined ? { hash: commit, path } : { direction, path } };
+      const { commit, direction, base, path } = position;
+      const file = direction === undefined ? { hash: commit, path, ...(base === undefined ? {} : { parent: base }) } : { direction, path };
+      this.reviewFile = { type: 'reviewFile', file };
     }
     this.host.post(this.reviewFile);
   }
@@ -229,12 +230,12 @@ export class GraphSession {
         return;
       case 'expandCommit': {
         const history = this.history;
-        const { files } = await this.filesOf(request);
+        const { files, parents = [] } = await this.filesOf(request);
         // The view asks again for a range once the new history's rows arrive.
         if ('direction' in request && history !== this.history) {
           return;
         }
-        this.host.post({ ...request, type: 'commitFiles', files });
+        this.host.post({ ...request, type: 'commitFiles', files, ...(parents.length > 1 ? { parents } : {}) });
         return;
       }
       case 'loadCommitDetails':
@@ -328,7 +329,8 @@ export class GraphSession {
   private async filesOf(owner: FilesOwner): Promise<ComparedFiles> {
     const { gitPath, repositoryRoot } = this.options;
     if ('hash' in owner) {
-      return this.cachedFiles(owner.hash, () => readCommitFiles(gitPath, repositoryRoot, owner.hash, this.lifetime.signal));
+      const { hash, parent } = owner;
+      return this.cachedFiles(parent === undefined ? hash : `${hash}:${parent}`, () => readCommitFiles(gitPath, repositoryRoot, hash, parent, this.lifetime.signal));
     }
     const range = await this.rangeOf(owner.direction);
     return this.cachedFiles(`${owner.direction}:${range.base}..${range.commit}`, () =>

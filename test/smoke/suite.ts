@@ -274,6 +274,54 @@ async function f7OnTheOutgoingRowReviewsItsRange(repo: FixtureRepo): Promise<voi
   }
 }
 
+// Real Tab and ↓ choose the second parent on the expanded merge row; a clicked diff and F7 in it follow that parent.
+async function aMergeRowComparesWithTheChosenParent(repo: FixtureRepo): Promise<void> {
+  try {
+    await repo.commit('merge base', { files: { 'q1.txt': TEN_LINES, 'q2.txt': TEN_LINES } });
+    await repo.branch('side');
+    await repo.checkout('side');
+    const side = await repo.commit('side work', { files: { 's.txt': 's\n' } });
+    await repo.checkout('main');
+    await repo.commit('main work', { files: { 'q1.txt': TEN_LINES.replace('l3', 'L3'), 'q2.txt': TEN_LINES.replace('l6', 'L6') } });
+    const merge = await repo.merge('merge side', 'side');
+    const revisionOf = (path: string) => (uri: vscode.Uri) =>
+      uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(merge) && uri.query.includes(`base=${side}`);
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'merge side')?.parentElement";
+    const picker = `${row}.querySelector('.parent-picker')`;
+    // The merge's own file rows; the Outgoing row above stays expanded from its own test.
+    const files = `(() => { const names = []; for (let file = ${row}.nextElementSibling; file?.classList.contains('file'); file = file.nextElementSibling) names.push(file.querySelector('.name').textContent); return names.join(); })()`;
+    await viewReaches(`${row} !== undefined`, 'merge not listed');
+    await focusTree();
+    await evaluateInView(`${row}.click()`);
+    await viewReaches(`${picker}?.getAttribute('aria-label') === 'Compare with Parent' && ${files} === 's.txt'`, 'merge not expanded against its first parent');
+
+    await pressKey('Tab', 'Tab', 9);
+    await viewReaches(`view.activeElement === ${picker}`, 'Tab did not reach the parent picker');
+    await pressNamedKey('ArrowDown');
+
+    await viewReaches(`${picker}.selectedOptions[0].textContent === 'Parent 2 (${side.slice(0, 7)})' && ${files} === 'q1.txt,q2.txt'`, 'files not against the second parent');
+    await evaluateInView(`${row}.nextElementSibling.click()`);
+    const clicked = await visibleEditor(revisionOf('/q1.txt'));
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, `q1.txt (${side.slice(0, 7)}..${merge.slice(0, 7)})`);
+    await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    clicked.selection = new vscode.Selection(0, 0, 0, 0);
+    await pressFunctionKey(7);
+    await cursorReaches(clicked, 2);
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(revisionOf('/q2.txt')), 5);
+
+    await evaluateInView(`${row}.click()`);
+    await evaluateInView(`${row}.click()`);
+    await viewReaches(`${picker}?.selectedIndex === 0 && ${files} === 's.txt'`, 'collapsing kept the chosen parent');
+    await evaluateInView(`${row}.click()`);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 // Types into the search box and presses Enter and Escape the way the input's own events reach the view.
 async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promise<void> {
   const input = "view.querySelector('.search-field input')";
@@ -765,6 +813,7 @@ export async function run(): Promise<void> {
     await aRegexSearchMatchesInItsWorker(viewRepo);
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
+    await aMergeRowComparesWithTheChosenParent(viewRepo);
     await thePickerSwitchesTheRepository();
     await openFileHistoryFiltersToTheFile(viewRepo);
   } finally {

@@ -7,6 +7,8 @@ export interface ReviewPosition {
   /** The commit, or the range's tip. */
   readonly commit: string;
   readonly direction?: ChangesDirection;
+  /** A range's merge base, or a merge's parent other than its first. */
+  readonly base?: string;
   readonly path: string;
 }
 

@@ -1,6 +1,7 @@
 import { mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readShownFiles } from '../src/core/commitFiles';
 import type { FileView, GraphSession, ShownChanges } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
@@ -291,6 +292,21 @@ describe('GraphSession', () => {
     expect(gitFailure(messages[0])).toMatch(/^git [a-z-]+ exited with code 128: fatal: not a git repository/);
   });
 
+  /** main and side each add a file of their own to base, then main merges side, and any further branches given. */
+  async function mergedParents(...more: readonly string[]): Promise<Record<'base' | 'main' | 'side' | 'third' | 'merge', string>> {
+    const base = await repo.commit('base', { files: { 'base.txt': 'b\n' } });
+    const tips: string[] = [];
+    for (const branch of ['side', ...more]) {
+      await repo.branch(branch);
+      await repo.checkout(branch);
+      tips.push(await repo.commit(`${branch} work`, { files: { [`${branch}/a.txt`]: `${branch}\n` } }));
+      await repo.checkout('main');
+    }
+    const main = await repo.commit('main work', { files: { 'main/b.txt': 'm\n' } });
+    const merge = await repo.merge('merge', 'side', ...more);
+    return { base, main, side: tips[0] ?? '', third: tips[1] ?? '', merge };
+  }
+
   describe('expandCommit', () => {
     async function expand(hash: string): Promise<HostMessage[]> {
       start(200);
@@ -366,18 +382,68 @@ describe('GraphSession', () => {
       ]);
     });
 
-    it('lists a merge against its first parent', async () => {
-      await repo.commit('base', { files: { 'base.txt': 'b\n' } });
-      await repo.branch('side');
-      await repo.commit('main work', { files: { 'main.txt': 'm\n' } });
-      await repo.checkout('side');
-      await repo.commit('side work', { files: { 'side.txt': 's\n' } });
-      await repo.checkout('main');
-      const hash = await repo.merge('merge side', 'side');
+    it("lists a merge against its first parent, naming the merge's parents", async () => {
+      const { main, side, merge } = await mergedParents();
 
-      expect(await expand(hash)).toEqual([
-        { type: 'commitFiles', hash, files: [{ status: 'A', path: 'side.txt', lines: { added: 1, removed: 0 } }] },
+      expect(await expand(merge)).toEqual([
+        { type: 'commitFiles', hash: merge, parents: [main, side], files: [{ status: 'A', path: 'side/a.txt', lines: { added: 1, removed: 0 } }] },
       ]);
+    });
+
+    it('lists a merge against its second parent', async () => {
+      const { main, side, merge } = await mergedParents();
+      start(200);
+
+      await session.handle({ type: 'expandCommit', hash: merge, parent: side });
+
+      expect(messages).toEqual([
+        {
+          type: 'commitFiles',
+          hash: merge,
+          parent: side,
+          parents: [main, side],
+          files: [{ status: 'A', path: 'main/b.txt', lines: { added: 1, removed: 0 } }],
+        },
+      ]);
+    });
+
+    it('lists an octopus merge against its third parent', async () => {
+      const { main, side, third, merge } = await mergedParents('third');
+      start(200);
+
+      await session.handle({ type: 'expandCommit', hash: merge, parent: third });
+
+      expect(messages).toEqual([
+        {
+          type: 'commitFiles',
+          hash: merge,
+          parent: third,
+          parents: [main, side, third],
+          files: [
+            { status: 'A', path: 'main/b.txt', lines: { added: 1, removed: 0 } },
+            { status: 'A', path: 'side/a.txt', lines: { added: 1, removed: 0 } },
+          ],
+        },
+      ]);
+    });
+
+    it("keeps a merge's file lists apart per parent", async () => {
+      const { side, merge } = await mergedParents();
+      start(200);
+
+      await session.handle({ type: 'expandCommit', hash: merge });
+      await session.handle({ type: 'expandCommit', hash: merge, parent: side });
+
+      const paths = messages.map((message) => (message.type === 'commitFiles' ? message.files.map((file) => file.path) : []));
+      expect(paths).toEqual([['side/a.txt'], ['main/b.txt']]);
+    });
+
+    it('rejects a parent the commit does not have', async () => {
+      const { base, merge } = await mergedParents();
+      start(200);
+
+      await expect(session.handle({ type: 'expandCommit', hash: merge, parent: base })).rejects.toThrow(`${base} is not a parent of ${merge}`);
+      expect(messages).toEqual([]);
     });
   });
 
@@ -536,6 +602,7 @@ describe('GraphSession', () => {
           repositoryRoot: repo.path,
           commit: hash,
           base: parent,
+          parents: [parent],
           files: [expect.objectContaining({ path: 'a.txt' }), expect.objectContaining({ path: 'b.txt' })],
           index: 1,
         },
@@ -559,6 +626,62 @@ describe('GraphSession', () => {
       await session.handle({ type: 'startReview', hash, path: 'untouched.txt' });
 
       expect(reviews).toEqual([]);
+    });
+  });
+
+  describe('a merge against a chosen parent', () => {
+    let merged: Record<'base' | 'main' | 'side' | 'third' | 'merge', string>;
+
+    beforeEach(async () => {
+      merged = await mergedParents();
+      start(200);
+    });
+
+    it('diffs a file against the parent, naming it on the right', async () => {
+      const { side, merge } = merged;
+
+      await session.handle({ type: 'openDiff', hash: merge, parent: side, path: 'main/b.txt', preview: true });
+
+      expect(diffs).toEqual([
+        {
+          commit: merge,
+          left: { repositoryRoot: repo.path, path: 'main/b.txt' },
+          right: { repositoryRoot: repo.path, revision: merge, path: 'main/b.txt', base: side },
+          preview: true,
+        },
+      ]);
+    });
+
+    it('names no parent on the right of a diff against the first parent', async () => {
+      await session.handle({ type: 'openDiff', hash: merged.merge, path: 'side/a.txt', preview: true });
+
+      expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, revision: merged.merge, path: 'side/a.txt' });
+    });
+
+    it("starts the review among the files against the parent", async () => {
+      const { main, side, merge } = merged;
+
+      await session.handle({ type: 'startReview', hash: merge, parent: side });
+
+      expect(reviews).toEqual([
+        { repositoryRoot: repo.path, commit: merge, base: side, parents: [main, side], files: [expect.objectContaining({ path: 'main/b.txt' })], index: 0 },
+      ]);
+    });
+
+    it("reads a clicked diff's files back from its right side, as F7 in it steps through them", async () => {
+      const { main, side, merge } = merged;
+      await session.handle({ type: 'openDiff', hash: merge, parent: side, path: 'main/b.txt', preview: true });
+      const right = diffs[0]?.right;
+
+      const shown = right === undefined ? undefined : await readShownFiles('git', right, new AbortController().signal);
+
+      expect(shown).toEqual({ commit: merge, base: side, parents: [main, side], files: [expect.objectContaining({ path: 'main/b.txt' })] });
+    });
+
+    it('shows the review file of a diff against the parent with that parent', () => {
+      session.showReviewPosition({ repositoryRoot: repo.path, commit: merged.merge, base: merged.side, path: 'main/b.txt' });
+
+      expect(messages).toEqual([{ type: 'reviewFile', file: { hash: merged.merge, parent: merged.side, path: 'main/b.txt' } }]);
     });
   });
 
@@ -772,6 +895,7 @@ describe('GraphSession', () => {
     ['null', null],
     ['an expandCommit whose hash is not an object name', { type: 'expandCommit', hash: '--output=/tmp/x' }],
     ['an expandCommit of neither incoming nor outgoing changes', { type: 'expandCommit', direction: 'sideways' }],
+    ['an expandCommit whose parent is not an object name', { type: 'expandCommit', hash: '0'.repeat(40), parent: 'HEAD^2' }],
     ['an openDiff whose hash is not an object name', { type: 'openDiff', hash: 'HEAD', path: 'a.txt', preview: true }],
     ['an openDiff whose preview is not a boolean', { type: 'openDiff', hash: '0'.repeat(40), path: 'a.txt', preview: 'yes' }],
     ['a loadCommitDetails whose hash is not an object name', { type: 'loadCommitDetails', hash: '--output=/tmp/x' }],

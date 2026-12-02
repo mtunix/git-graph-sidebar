@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GraphColor, type ChangesRow, type CommitRow, type FileChange, type RowGraph } from '../src/protocol';
-import { flattenResults, flattenRows, rowKey } from '../src/webview/rows';
+import { comparedOwner, filesKey, flattenResults, flattenRows, listedFiles, rowKey } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
 const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
@@ -88,5 +88,34 @@ describe('flattenResults', () => {
       { kind: 'commit', commit: result, position: 1 },
       { kind: 'file', owner: result, file: added, position: 1, setSize: 1 },
     ]);
+  });
+});
+
+describe('merge parents', () => {
+  const parent = 'f'.repeat(40);
+  const chosen = new Map([[first.hash, parent]]);
+
+  it('compares a commit with its chosen parent, others with their first, a range with its merge base', () => {
+    expect([first, second, outgoing].map((owner) => comparedOwner(owner, chosen))).toEqual([{ hash: first.hash, parent }, { hash: second.hash }, { direction: 'outgoing' }]);
+  });
+
+  it("keys a merge's file lists apart per parent", () => {
+    expect(filesKey({ hash: first.hash, parent })).not.toBe(filesKey({ hash: first.hash }));
+  });
+
+  it("lists each expanded row's files against its chosen parent, by the row's key", () => {
+    const files = new Map([
+      [filesKey({ hash: first.hash }), [added]],
+      [filesKey({ hash: first.hash, parent }), [deleted]],
+      [filesKey({ hash: second.hash }), [added]],
+      [filesKey({ direction: 'outgoing' }), [deleted]],
+    ]);
+
+    expect(listedFiles(new Set([first.hash, 'outgoing']), files, chosen)).toEqual(
+      new Map([
+        [first.hash, [deleted]],
+        ['outgoing', [deleted]],
+      ]),
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GraphColor, type CommitRow, type FileChange, type RowGraph } from '../src/protocol';
-import { rowLabel } from '../src/webview/rowLabel';
+import { parentLabels, rowLabel } from '../src/webview/rowLabel';
 import type { ListedCommit, ViewRow } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
@@ -39,5 +39,11 @@ describe('rowLabel', () => {
     ['a renamed file with its old path', file({ status: 'R', path: 'src/b.ts', oldPath: 'src/a.ts' }), 'src/b.ts, Renamed from src/a.ts'],
   ])('names %s', (_, row, expected) => {
     expect(rowLabel(row, strings, date)).toBe(expected);
+  });
+});
+
+describe('parentLabels', () => {
+  it('numbers the parents from 1 and names each by its short hash', () => {
+    expect(parentLabels(['a'.repeat(40), 'b'.repeat(40)], { parentOption: 'Parent {0} ({1})' })).toEqual(['Parent 1 (aaaaaaa)', 'Parent 2 (bbbbbbb)']);
   });
 });

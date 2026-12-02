@@ -1,15 +1,31 @@
 import type { FileChange } from '../protocol';
 import { runGit } from './git';
-import type { Comparison } from './revision';
+import { shownComparison, type Comparison, type RevisionFile } from './revision';
 
 export interface ComparedFiles extends Comparison {
   readonly files: readonly FileChange[];
 }
 
-/** Changes of `hash` against its first parent (root commits: against the empty tree), with renames. */
-export async function readCommitFiles(gitPath: string, cwd: string, hash: string, signal: AbortSignal): Promise<ComparedFiles> {
-  const [, parent] = (await runGit(gitPath, cwd, 'rev-list', ['--parents', '--max-count=1', hash, '--'], signal)).trim().split(' ');
-  return readComparedFiles(gitPath, cwd, { commit: hash, base: parent }, signal);
+/** Changes of `hash` against `parent`, or its first parent (root commits: against the empty tree), with renames; rejects
+ * a `parent` that `hash` does not have. */
+export async function readCommitFiles(gitPath: string, cwd: string, hash: string, parent: string | undefined, signal: AbortSignal): Promise<ComparedFiles> {
+  const [, ...parents] = (await runGit(gitPath, cwd, 'rev-list', ['--parents', '--max-count=1', hash, '--'], signal)).trim().split(' ');
+  if (parent !== undefined && !parents.includes(parent)) {
+    throw new Error(`${parent} is not a parent of ${hash}`);
+  }
+  return readComparedFiles(gitPath, cwd, { commit: hash, base: parent ?? parents[0], parents }, signal);
+}
+
+/** The files of the diff whose right side is `file`; undefined for a left side. */
+export async function readShownFiles(gitPath: string, file: RevisionFile, signal: AbortSignal): Promise<ComparedFiles | undefined> {
+  const shown = shownComparison(file);
+  if (shown === undefined) {
+    return undefined;
+  }
+  const { commit, direction, base } = shown;
+  return direction === undefined
+    ? readCommitFiles(gitPath, file.repositoryRoot, commit, base, signal)
+    : readComparedFiles(gitPath, file.repositoryRoot, { commit, base, direction }, signal);
 }
 
 /** Changes of `comparison.commit` against its base (none: the empty tree), with renames. */

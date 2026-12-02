@@ -1,4 +1,4 @@
-import type { ChangesRow, FileChange, WebviewStrings } from '../protocol';
+import { shortHash, type ChangesRow, type FileChange, type WebviewStrings } from '../protocol';
 import { fillPlaceholders } from './format';
 import type { ListedCommit, ViewRow } from './rows';
 
@@ -35,4 +35,9 @@ function fileStatus({ status, oldPath }: FileChange, strings: LabelStrings): str
     case 'R':
       return fillPlaceholders(strings.renamedFrom, [oldPath ?? '']);
   }
+}
+
+/** The parent picker's options: each parent's number, from 1, and short hash. */
+export function parentLabels(parents: readonly string[], strings: Pick<WebviewStrings, 'parentOption'>): string[] {
+  return parents.map((parent, i) => fillPlaceholders(strings.parentOption, [i + 1, shortHash(parent)]));
 }

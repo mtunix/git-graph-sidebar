@@ -30,11 +30,20 @@ export function isChangesDirection(value: unknown): value is ChangesDirection {
 }
 
 /** What a file list belongs to: a commit, or a changes row's range. */
-export type FilesOwner = { readonly hash: string } | { readonly direction: ChangesDirection };
+export type FilesOwner =
+  | {
+      readonly hash: string;
+      /** A merge's parent the files are compared with, other than the first; absent: the first. */
+      readonly parent?: string;
+    }
+  | { readonly direction: ChangesDirection };
 
 /** `owner` as messages address it, without the rest of its row or message. */
 export function filesOwner(owner: FilesOwner): FilesOwner {
-  return 'hash' in owner ? { hash: owner.hash } : { direction: owner.direction };
+  if (!('hash' in owner)) {
+    return { direction: owner.direction };
+  }
+  return owner.parent === undefined ? { hash: owner.hash } : { hash: owner.hash, parent: owner.parent };
 }
 
 /** A branch or tag pointing at a commit. */
@@ -88,7 +97,7 @@ export interface RowGraph {
   readonly curves: readonly GraphCurve[];
 }
 
-/** A file changed by a commit against its first parent, or across a changes row's range. */
+/** A file changed by a commit against its first or chosen parent, or across a changes row's range. */
 export interface FileChange {
   readonly status: 'A' | 'M' | 'D' | 'R';
   /** Repository-relative, `/`-separated; the new path of a rename. */
@@ -114,7 +123,7 @@ export interface CommitDetails {
   readonly committer?: Signature;
   /** Subject and body as written. */
   readonly message: string;
-  /** Against the first parent, like the commit's file list; binary files add no lines. */
+  /** Against the first parent; binary files add no lines. */
   readonly stats: { readonly files: number; readonly added: number; readonly removed: number };
 }
 
@@ -280,6 +289,8 @@ export interface AppendRowsMessage {
 export type CommitFilesMessage = {
   readonly type: 'commitFiles';
   readonly files: readonly FileChange[];
+  /** A merge's parents, first parent first; absent for other commits and ranges. */
+  readonly parents?: readonly string[];
 } & FilesOwner;
 
 /** Host → webview: the hover details of a commit. */
@@ -460,10 +471,16 @@ export function parseRowMenuCommand(context: unknown): { readonly webview: strin
   return undefined;
 }
 
-/** The hash, or else the direction, of `value`. */
+/** The hash and parent, or else the direction, of `value`. */
 function filesOwnerOf(value: object, isHash: (hash: unknown) => hash is string): FilesOwner | undefined {
   if ('hash' in value) {
-    return isHash(value.hash) ? { hash: value.hash } : undefined;
+    if (!isHash(value.hash)) {
+      return undefined;
+    }
+    if (!('parent' in value)) {
+      return { hash: value.hash };
+    }
+    return isHash(value.parent) ? { hash: value.hash, parent: value.parent } : undefined;
   }
   if ('direction' in value && isChangesDirection(value.direction)) {
     return { direction: value.direction };
@@ -501,8 +518,14 @@ export const WEBVIEW_STRING_KEYS = [
   'searchAllBranches',
   'filterResults',
   'showInGraph',
+  'compareWithParent',
+  'parentOption',
 ] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
+
+export function shortHash(hash: string): string {
+  return hash.slice(0, 7);
+}
 
 /** Full SHA-1 or SHA-256 object name; anything else could reach git as an option. */
 export function isObjectName(value: unknown): value is string {

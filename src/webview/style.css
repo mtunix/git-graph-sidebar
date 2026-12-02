@@ -306,6 +306,26 @@ body {
   outline: 1px solid var(--vscode-focusBorder);
 }
 
+/* VS Code's select box, sized to the row. */
+.parent-picker {
+  flex: none;
+  max-width: 50%;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0 2px;
+  font: inherit;
+  color: var(--vscode-dropdown-foreground);
+  background-color: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.parent-picker:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
 /*---------------------------------------------------------------------------------------------
  *  Graph rules below: Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See ThirdPartyNotices.txt in the project root for license information.

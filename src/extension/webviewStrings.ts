@@ -32,5 +32,7 @@ export function webviewStrings(): WebviewStrings {
     searchAllBranches: vscode.l10n.t('Search all branches'),
     filterResults: vscode.l10n.t('Filter'),
     showInGraph: vscode.l10n.t('Show in Graph'),
+    compareWithParent: vscode.l10n.t('Compare with Parent'),
+    parentOption: vscode.l10n.t('Parent {0} ({1})'),
   };
 }
