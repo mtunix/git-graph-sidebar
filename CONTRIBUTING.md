@@ -24,16 +24,17 @@ Layers:
 
 - `src/core/`: graph session and review navigator. No `vscode`; owns git and view state.
 - `src/extension/`: `vscode` glue. Forwards webview messages, and row menu commands as messages, to the session; calls
-  its `refresh`, `repositoryChanged`, `showChanges` and `revealCommit`. Of the messages it reads `ready`, to post
-  settings, search history, the no-repository state and to run a command's pending `showSearch` or `revealCommit`
-  (after the session took `ready`), and `search`, to record the search history;
+  its `refresh`, `repositoryChanged`, `showChanges`, `showReviewPosition`, `revealCommit` and, for the ref filter
+  picker, `readRefs`. Posts `settings`, `searchHistory`, `showHover`, `showSearch` and the no-repository state itself.
+  Of the messages it reads `ready`, to post settings, search history, the no-repository state and to run a command's
+  pending `showSearch` or `revealCommit` (after the session took `ready`), and `search`, to record the search history;
   `treeFocus` sets a context key and never reaches the session. Logs the session's git failures (`gitFailed`,
   `gitError`).
   Webview strings are localised here (`webviewStrings.ts`, literal `l10n.t` calls for the export tool) and embedded in
   the HTML.
 - `src/webview/`: Preact. Renders state, posts intents.
-- `src/protocol.ts`: the messages between them. The session validates every webview message, so tests drive it like
-  the webview does.
+- `src/protocol.ts`: the messages between them, and what every layer reads alike (`filesOwner`, `shortHash`). The session
+  validates every webview message, so tests drive it like the webview does.
 
 Seam 1 tests drive a graph session through protocol messages against real temp repos; `test/fixture.ts` builds those
 repos with fixed authors and dates.

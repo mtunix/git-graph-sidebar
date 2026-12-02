@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GraphSession } from '../src/core/graphSession';
-import { PROTOCOL_VERSION, type HostMessage, type RefFilter } from '../src/protocol';
+import { PROTOCOL_VERSION, type HostMessage, type RefFilter, type SearchMessage } from '../src/protocol';
 import { FixtureRepo } from './fixture';
 import { startSession } from './session';
 
@@ -76,4 +76,67 @@ describe('GraphSession revealCommit', () => {
 
     expect(messages.filter((m) => m.type === 'showSearch' || m.type === 'revealCommit')).toEqual([{ type: 'revealCommit', hash: drawn, path: 'b.txt' }]);
   });
+
+  it('drops a reveal a search replaces', async () => {
+    const old = await repo.commit('old', { files: { 'a.txt': 'a\n' } });
+    await repo.commit('one');
+    await repo.commit('two');
+    await start();
+
+    await Promise.all([session.revealCommit(old, 'a.txt'), session.handle(search('one'))]);
+
+    expect(messages.filter((m) => m.type === 'revealCommit')).toEqual([]);
+  });
+
+  it('drops the hash search of a reveal a search replaces', async () => {
+    await repo.commit('root');
+    await repo.branch('other');
+    const undrawn = await repo.commit('on main', { files: { 'a.txt': 'a\n' } });
+    await repo.checkout('other');
+    await repo.commit('on other');
+    await start(['refs/heads/other']);
+
+    await Promise.all([session.revealCommit(undrawn, 'a.txt'), session.handle(search('other'))]);
+
+    expect(messages.filter((m) => m.type === 'showSearch')).toEqual([]);
+  });
+
+  it('keeps a reveal through the same search sent again, as the view does for a new history', async () => {
+    const old = await repo.commit('old', { files: { 'a.txt': 'a\n' } });
+    await repo.commit('one');
+    await repo.commit('two');
+    await start();
+    await session.handle(search('one'));
+
+    await Promise.all([session.revealCommit(old, 'a.txt'), session.handle(search('one'))]);
+
+    expect(messages.filter((m) => m.type === 'revealCommit')).toEqual([{ type: 'revealCommit', hash: old, path: 'a.txt' }]);
+  });
+
+  it('keeps a reveal through a cleared search', async () => {
+    const old = await repo.commit('old', { files: { 'a.txt': 'a\n' } });
+    await repo.commit('one');
+    await repo.commit('two');
+    await start();
+    await session.handle(search('one'));
+
+    await Promise.all([session.revealCommit(old, 'a.txt'), session.handle(search(' '))]);
+
+    expect(messages.filter((m) => m.type === 'revealCommit')).toEqual([{ type: 'revealCommit', hash: old, path: 'a.txt' }]);
+  });
+
+  it('goes on revealing in the history a reload replaces', async () => {
+    const old = await repo.commit('old', { files: { 'a.txt': 'a\n' } });
+    await repo.commit('one');
+    await repo.commit('two');
+    await start();
+
+    await Promise.all([session.revealCommit(old, 'a.txt'), session.refresh()]);
+
+    expect(messages.filter((m) => m.type === 'revealCommit')).toEqual([{ type: 'revealCommit', hash: old, path: 'a.txt' }]);
+  });
 });
+
+function search(text: string): SearchMessage {
+  return { type: 'search', id: 1, text, matchCase: false, regex: false, allBranches: false, graph: false };
+}

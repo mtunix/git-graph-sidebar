@@ -14,6 +14,8 @@ export interface WebviewState {
   readonly searchMode?: SearchMode;
   /** The graph's scroll before the search; absent while no search runs. */
   readonly preSearchScrollTop?: number | undefined;
+  /** The search text the host asked to search all branches for; see `searchedInput`. */
+  readonly allBranchesText?: string | undefined;
 }
 
 export interface VsCodeApi {
@@ -41,7 +43,8 @@ function isWebviewState(value: unknown): value is WebviewState {
     isSearchInput(value.search) &&
     (!('chosenParents' in value) || (Array.isArray(value.chosenParents) && value.chosenParents.every(isHashPair))) &&
     (!('searchMode' in value) || value.searchMode === 'filter' || value.searchMode === 'highlight') &&
-    (!('preSearchScrollTop' in value) || value.preSearchScrollTop === undefined || typeof value.preSearchScrollTop === 'number')
+    (!('preSearchScrollTop' in value) || value.preSearchScrollTop === undefined || typeof value.preSearchScrollTop === 'number') &&
+    (!('allBranchesText' in value) || value.allBranchesText === undefined || typeof value.allBranchesText === 'string')
   );
 }
 

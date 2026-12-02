@@ -15,11 +15,16 @@ describe('narrowWhenCleared', () => {
 });
 
 describe('searchedInput', () => {
-  it.each<[string, SearchInput, 'filter' | 'highlight', SearchInput]>([
-    ['searches all branches in Filter mode', broad, 'filter', broad],
-    ['searches only the drawn refs in Highlight mode', broad, 'highlight', { ...broad, allBranches: false }],
-  ])('%s', (_, input, mode, expected) => {
-    expect(searchedInput(input, mode)).toEqual(expected);
+  const narrow: SearchInput = { ...broad, allBranches: false };
+
+  it.each<[string, SearchInput, 'filter' | 'highlight', string | undefined, SearchInput]>([
+    ['searches all branches in Filter mode', broad, 'filter', undefined, broad],
+    ['searches only the drawn refs in Highlight mode', broad, 'highlight', undefined, narrow],
+    ["searches all branches for the host's text, the input narrow", narrow, 'filter', 'fix', broad],
+    ["searches the input's own scope once its text is not the host's", narrow, 'filter', 'fix parser', narrow],
+    ["searches only the drawn refs for the host's text in Highlight mode", narrow, 'highlight', 'fix', narrow],
+  ])('%s', (_, input, mode, allBranchesText, expected) => {
+    expect(searchedInput(input, mode, allBranchesText)).toEqual(expected);
   });
 });
 
