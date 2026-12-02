@@ -20,16 +20,16 @@ import { gitApi, isOpenRepository } from './repositories';
 
 const HINT_MS = 3000;
 
-interface ReviewedChanges extends ComparedFiles {
+type ReviewedChanges = ComparedFiles & {
   readonly repositoryRoot: string;
   readonly gitPath: string;
-}
+};
 
-interface Review extends ReviewedChanges {
+type Review = ReviewedChanges & {
   /** The diff's modified side, as `Uri.toString()`. */
   readonly uri: string;
   readonly state: ReviewState;
-}
+};
 
 /** The selection event of a cursor move of ours; `uri` is the document's `Uri.toString()`. */
 interface Echo {
@@ -190,12 +190,13 @@ export class ReviewController implements vscode.Disposable {
     if (this.review === undefined) {
       return;
     }
-    this.review = { ...this.review, state };
+    const review = { ...this.review, state };
+    this.review = review;
     switch (effect.type) {
       case 'none':
         return;
       case 'showHint':
-        this.showHint(editor, state.cursorLine, effect.hint);
+        this.showHint(editor, review, effect.hint);
         return;
       case 'clearHint':
         this.clearHint();
@@ -206,7 +207,7 @@ export class ReviewController implements vscode.Disposable {
         return;
       case 'openFile':
         this.clearHint();
-        await this.openFile(this.review, effect.index, effect.at);
+        await this.openFile(review, effect.index, effect.at);
         return;
     }
   }
@@ -225,10 +226,10 @@ export class ReviewController implements vscode.Disposable {
     await openDiff(diff, { selection: new vscode.Range(position, position) });
   }
 
-  private showHint(editor: vscode.TextEditor, line: number, hint: Hint): void {
+  private showHint(editor: vscode.TextEditor, review: Review, hint: Hint): void {
     this.clearHint();
-    const text = hintText(hint, this.review ?? { commit: '', base: undefined });
-    const end = editor.document.validatePosition(new vscode.Position(line - 1, Number.MAX_SAFE_INTEGER));
+    const text = hintText(hint, review);
+    const end = editor.document.validatePosition(new vscode.Position(review.state.cursorLine - 1, Number.MAX_SAFE_INTEGER));
     editor.setDecorations(this.decoration, [{ range: new vscode.Range(end, end), renderOptions: { after: { contentText: text } } }]);
     const status = vscode.window.setStatusBarMessage(text);
     const timer = setTimeout(() => {

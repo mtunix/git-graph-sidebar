@@ -13,12 +13,12 @@ export interface ReviewPosition {
 }
 
 /** A review to open at file `index` of `files`, at its first change. */
-export interface ReviewStart extends Comparison {
+export type ReviewStart = Comparison & {
   readonly repositoryRoot: string;
   /** In sidebar order. */
   readonly files: readonly FileChange[];
   readonly index: number;
-}
+};
 
 /** On screen until the next effect other than `none`; an end- or start-of-file hint arms the next press its way. */
 export type Hint =
