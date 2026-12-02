@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileLayoutOf } from '../src/protocol';
+import { badgeModeOf, fileLayoutOf } from '../src/protocol';
 
 describe('fileLayoutOf', () => {
   it.each([
@@ -9,5 +9,16 @@ describe('fileLayoutOf', () => {
     { name: 'falls back to list for an unknown scm.defaultViewMode', stored: undefined, defaultViewMode: 'grid', expected: 'list' },
   ])('$name', ({ stored, defaultViewMode, expected }) => {
     expect(fileLayoutOf(stored, defaultViewMode)).toBe(expected);
+  });
+});
+
+describe('badgeModeOf', () => {
+  it.each([
+    { setting: 'all', expected: 'all' },
+    { setting: 'filter', expected: 'filter' },
+    { setting: undefined, expected: 'filter' },
+    { setting: 'other', expected: 'filter' },
+  ])('reads scm.graph.badges $setting as $expected', ({ setting, expected }) => {
+    expect(badgeModeOf(setting)).toBe(expected);
   });
 });

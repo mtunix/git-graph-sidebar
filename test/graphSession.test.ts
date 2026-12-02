@@ -1,7 +1,7 @@
 import { mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { FileView, GraphSession } from '../src/core/graphSession';
+import type { FileView, GraphSession, ShownChanges } from '../src/core/graphSession';
 import type { DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
 import { GraphColor, PROTOCOL_VERSION, type CommitRef, type HistoryRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
@@ -28,8 +28,14 @@ describe('GraphSession', () => {
   let shown: FileView[];
   let opened: string[];
 
-  function start(pageSize: number, refFilter?: RefFilter): void {
-    ({ session, messages, diffs, copied, reviews, shown, opened } = startSession({ repositoryRoot: repo.path, gitPath: 'git', pageSize, refFilter }));
+  function start(pageSize: number, refFilter?: RefFilter, shownChanges?: ShownChanges): void {
+    ({ session, messages, diffs, copied, reviews, shown, opened } = startSession({
+      repositoryRoot: repo.path,
+      gitPath: 'git',
+      pageSize,
+      refFilter,
+      shownChanges,
+    }));
   }
 
   /** base ← t1 ← t2 on topic and base ← m1 ← m2 on main, committed alternately, then main merges topic. */
@@ -1309,6 +1315,59 @@ describe('GraphSession', () => {
         await session.handle(ready);
 
         expect(labels()).toEqual(['outgoing main', 'local', 'root']);
+      });
+
+      it('drops the incoming changes row, and nothing else, with incoming changes off', async () => {
+        await diverged();
+        start(200);
+        await session.handle(ready);
+        const withoutIncoming = rows().filter((row) => !('direction' in row && row.direction === 'incoming'));
+        session.dispose();
+        start(200, undefined, { incoming: false, outgoing: true });
+
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['outgoing main', 'local', 'upstream', 'root']);
+        expect(rows()).toEqual(withoutIncoming);
+      });
+
+      it("drops the outgoing changes row and its lane into HEAD with outgoing changes off", async () => {
+        await diverged();
+        start(200, undefined, { incoming: true, outgoing: false });
+
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['local', 'upstream', 'incoming origin/main', 'root']);
+        expect(rows()[0]?.graph).toEqual({
+          inputLanes: [],
+          outputLanes: [R],
+          node: 0,
+          nodeColor: R,
+          nodeKind: 'HEAD',
+          curves: [{ kind: 'outOfNode', color: R }],
+        });
+      });
+
+      it('lays out the loaded history again when the shown changes change', async () => {
+        await diverged();
+        start(200);
+        await session.handle(ready);
+
+        await session.showChanges({ incoming: false, outgoing: false });
+
+        expect(messages.filter((message) => message.type === 'rows')).toHaveLength(2);
+        expect(labels()).toEqual(['outgoing main', 'local', 'upstream', 'incoming origin/main', 'root', 'local', 'upstream', 'root']);
+      });
+
+      it('posts nothing for shown changes set before ready, and lays out the first page with them', async () => {
+        await diverged();
+        start(200);
+
+        await session.showChanges({ incoming: false, outgoing: false });
+        expect(messages).toEqual([]);
+        await session.handle(ready);
+
+        expect(labels()).toEqual(['local', 'upstream', 'root']);
       });
 
       it('marks only incoming changes when the current branch is not drawn, even with HEAD drawn by another branch', async () => {

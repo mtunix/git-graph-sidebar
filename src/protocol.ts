@@ -289,11 +289,22 @@ export function fileLayoutOf(stored: unknown, defaultViewMode: unknown): FileLay
   return isFileLayout(stored) ? stored : defaultViewMode === 'tree' ? 'tree' : 'list';
 }
 
+/** `scm.graph.badges`: `filter` shows no badges for refs without a graph colour. */
+export type BadgeMode = 'all' | 'filter';
+
+/** `filter`, VS Code's default, for anything but `all`. */
+export function badgeModeOf(setting: unknown): BadgeMode {
+  return setting === 'all' ? 'all' : 'filter';
+}
+
 /** Host → webview: the settings the webview renders by; sent on `ready` and on every change. */
 export interface SettingsMessage {
   readonly type: 'settings';
   readonly showAuthorAndDate: boolean;
   readonly fileLayout: FileLayout;
+  readonly badges: BadgeMode;
+  /** `scm.compactFolders`: tree layout merges a chain of single-child folders into one row. */
+  readonly compactFolders: boolean;
 }
 
 /** Host → webview: the file the review shows; absent when no review is open in this repository. */

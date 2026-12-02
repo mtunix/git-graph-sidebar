@@ -37,6 +37,21 @@ describe('rowBadges', () => {
       ],
     ],
   ])('shows %s', (_, refs, expected) => {
-    expect(rowBadges(refs)).toEqual(expected);
+    expect(rowBadges(refs, 'filter')).toEqual(expected);
+  });
+
+  it.each<[string, CommitRef[], RefBadgeModel[]]>([
+    [
+      'uncoloured refs as badges too, grouped in order of first appearance',
+      [main, plain, v1, plain],
+      [
+        { kind: 'head', color: REF, count: 1, name: 'main' },
+        { kind: 'remote', color: undefined, count: 2 },
+        { kind: 'tag', color: F1, count: 1 },
+      ],
+    ],
+    ['no name for an uncoloured first ref', [plain], [{ kind: 'remote', color: undefined, count: 1 }]],
+  ])("with 'all', shows %s", (_, refs, expected) => {
+    expect(rowBadges(refs, 'all')).toEqual(expected);
   });
 });

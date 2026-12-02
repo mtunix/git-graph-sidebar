@@ -45,9 +45,10 @@ export function flattenRows(
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,
+  compactFolders: boolean,
 ): ViewRow[] {
   return rows.flatMap((row, index): ViewRow[] =>
-    'direction' in row ? [{ kind: 'changes', changes: row, position: index + 1 }] : withFiles(row, index + 1, expanded, files, layout),
+    'direction' in row ? [{ kind: 'changes', changes: row, position: index + 1 }] : withFiles(row, index + 1, expanded, files, layout, compactFolders),
   );
 }
 
@@ -56,8 +57,9 @@ export function flattenResults(
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,
+  compactFolders: boolean,
 ): ViewRow<ListedCommit>[] {
-  return results.flatMap((result, index) => withFiles(result, index + 1, expanded, files, layout));
+  return results.flatMap((result, index) => withFiles(result, index + 1, expanded, files, layout, compactFolders));
 }
 
 /** The commit's row, and its files' when it is expanded. */
@@ -67,11 +69,12 @@ function withFiles<C extends ListedCommit>(
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,
+  compactFolders: boolean,
 ): ViewRow<C>[] {
   const changes = (expanded.has(commit.hash) ? files.get(commit.hash) : undefined) ?? [];
   const fileRows =
     layout === 'tree'
-      ? withSiblingPositions(fileTree(changes)).map((entry): ViewRow<C> => ({ ...entry, commit }))
+      ? withSiblingPositions(fileTree(changes, compactFolders)).map((entry): ViewRow<C> => ({ ...entry, commit }))
       : changes.map((file, i): ViewRow<C> => ({ kind: 'file', commit, file, position: i + 1, setSize: changes.length }));
   return [{ kind: 'commit', commit, position }, ...fileRows];
 }

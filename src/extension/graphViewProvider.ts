@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
-import { DEFAULT_PAGE_SIZE, GraphSession, type FileView } from '../core/graphSession';
+import { DEFAULT_PAGE_SIZE, GraphSession, type FileView, type ShownChanges } from '../core/graphSession';
 import { normalizeRefFilter } from '../core/refs';
 import { toRevisionUri } from '../core/revision';
 import { rememberSearch, searchHistoryOf } from '../core/searchHistory';
 import {
+  badgeModeOf,
   fileLayoutOf,
   isRefFilter,
   isTreeFocusMessage,
@@ -140,8 +141,18 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   watchSettings(): vscode.Disposable {
     this.broadcastSettings();
     return vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration(`gitGraphSidebar.${SHOW_AUTHOR_AND_DATE}`) || event.affectsConfiguration('scm.defaultViewMode')) {
+      if (
+        event.affectsConfiguration(`gitGraphSidebar.${SHOW_AUTHOR_AND_DATE}`) ||
+        event.affectsConfiguration('scm.defaultViewMode') ||
+        event.affectsConfiguration('scm.graph.badges') ||
+        event.affectsConfiguration('scm.compactFolders')
+      ) {
         this.broadcastSettings();
+      }
+      if (event.affectsConfiguration('scm.graph.showIncomingChanges') || event.affectsConfiguration('scm.graph.showOutgoingChanges')) {
+        for (const { session } of this.views) {
+          void this.logFailure(session?.showChanges(shownChangesSetting()));
+        }
       }
     });
   }
@@ -164,7 +175,14 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
 
   private postSettings(webview: vscode.Webview): void {
     const showAuthorAndDate = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>(SHOW_AUTHOR_AND_DATE) === true;
-    const message: SettingsMessage = { type: 'settings', showAuthorAndDate, fileLayout: this.fileLayout };
+    const scm = vscode.workspace.getConfiguration('scm');
+    const message: SettingsMessage = {
+      type: 'settings',
+      showAuthorAndDate,
+      fileLayout: this.fileLayout,
+      badges: badgeModeOf(scm.get<unknown>('graph.badges')),
+      compactFolders: scm.get<unknown>('compactFolders') !== false,
+    };
     void webview.postMessage(message);
   }
 
@@ -292,6 +310,7 @@ function createSession(
       gitPath,
       pageSize: pageSize(),
       refFilter: storedRefFilter(workspaceState, refFilterKey(root)),
+      shownChanges: shownChangesSetting(),
     },
     {
       post: (message) => {
@@ -383,6 +402,12 @@ function storedRefFilter(workspaceState: vscode.Memento, key: string): RefFilter
 function pageSize(): number {
   const value = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('pageSize');
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : DEFAULT_PAGE_SIZE;
+}
+
+/** VS Code versions without these settings read as unset: both rows shown. */
+function shownChangesSetting(): ShownChanges {
+  const scm = vscode.workspace.getConfiguration('scm');
+  return { incoming: scm.get<unknown>('graph.showIncomingChanges') !== false, outgoing: scm.get<unknown>('graph.showOutgoingChanges') !== false };
 }
 
 /** `repositoryRoot` keys the webview state to the repository; absent while none is shown. */

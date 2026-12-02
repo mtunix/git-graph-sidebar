@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import type { CommitRef } from '../protocol';
+import type { BadgeMode, CommitRef } from '../protocol';
 import { COLOR_VARIABLES } from './Graph';
 import { rowBadges, type RefBadgeModel } from './rowBadges';
 
@@ -20,8 +20,8 @@ export function RefBadge({ kind, color, count, name }: RefBadgeModel): JSX.Eleme
 }
 
 /** A commit row's badges, after its subject. */
-export function RowRefBadges({ refs }: { readonly refs: readonly CommitRef[] }): JSX.Element | null {
-  const badges = rowBadges(refs);
+export function RowRefBadges({ refs, mode }: { readonly refs: readonly CommitRef[]; readonly mode: BadgeMode }): JSX.Element | null {
+  const badges = rowBadges(refs, mode);
   return badges.length === 0 ? null : (
     <div class="ref-badges">
       {badges.map((badge, i) => (

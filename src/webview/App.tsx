@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   isHostMessage,
   PROTOCOL_VERSION,
+  type BadgeMode,
   type ChangesRow,
   type CommitDetails,
   type CommitRow,
@@ -72,6 +73,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [details, setDetails] = useState<ReadonlyMap<string, CommitDetails>>(new Map());
   const [showAuthorAndDate, setShowAuthorAndDate] = useState(false);
   const [fileLayout, setFileLayout] = useState<FileLayout>('list');
+  const [compactFolders, setCompactFolders] = useState(true);
+  const [badges, setBadges] = useState<BadgeMode>('filter');
   const hover = useHover();
   const [reviewFile, setReviewFile] = useState<ReviewFileMessage['file']>();
   const [commitLinks, setCommitLinks] = useState(false);
@@ -118,6 +121,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         case 'settings':
           setShowAuthorAndDate(message.showAuthorAndDate);
           setFileLayout(message.fileLayout);
+          setCompactFolders(message.compactFolders);
+          setBadges(message.badges);
           break;
         case 'reviewFile':
           setReviewFile(message.file);
@@ -284,13 +289,19 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     [saveState],
   );
   // VirtualList asks for the next page once per rows identity.
-  const rows = useMemo(() => flattenRows(commits ?? [], expanded, files, fileLayout), [commits, expanded, files, fileLayout]);
+  const rows = useMemo(
+    () => flattenRows(commits ?? [], expanded, files, fileLayout, compactFolders),
+    [commits, expanded, files, fileLayout, compactFolders],
+  );
   const matches = useMemo(
     () => new Set(searching && !filtering ? results.rows.map((row) => row.hash) : []),
     [searching, filtering, results.rows],
   );
   const matchClass = (hash: string): string => (matches.has(hash) ? (hash === revealed?.key ? ' match current-match' : ' match') : '');
-  const resultRows = useMemo(() => flattenResults(results.rows, expanded, files, fileLayout), [results.rows, expanded, files, fileLayout]);
+  const resultRows = useMemo(
+    () => flattenResults(results.rows, expanded, files, fileLayout, compactFolders),
+    [results.rows, expanded, files, fileLayout, compactFolders],
+  );
   const currentMatch = useMemo(
     () => (revealed === undefined || !matches.has(revealed.key) ? undefined : rows.find((row) => row.kind === 'commit' && row.commit.hash === revealed.key)),
     [revealed, matches, rows],
@@ -411,7 +422,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       >
         {'graph' in row.commit && <Graph graph={row.commit.graph} />}
         <span class="subject">{row.commit.subject}</span>
-        <RowRefBadges refs={row.commit.refs} />
+        <RowRefBadges refs={row.commit.refs} mode={badges} />
         {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
         {filtering && (
           <button
