@@ -64,6 +64,20 @@ describe('FixtureRepo', () => {
     );
   });
 
+  it('hides a commit from git log, which prints the commits above it, until restored', async () => {
+    await repo.commit('first');
+    const second = await repo.commit('second');
+    await repo.commit('third');
+
+    const restore = await repo.hideCommit(second);
+    const hidden = repo.git('log', '--format=%s');
+    await expect(hidden).rejects.toThrow(second);
+    await expect(hidden).rejects.toHaveProperty('stdout', 'third\n');
+    await restore();
+
+    expect(await repo.git('log', '--format=%s')).toBe('third\nsecond\nfirst');
+  });
+
   it('pushes to a bare remote and sets the upstream', async () => {
     const hash = await repo.commit('pushed');
     await repo.addRemote('origin');

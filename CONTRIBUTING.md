@@ -26,7 +26,7 @@ Layers:
 - `src/extension/`: `vscode` glue. Forwards webview messages, and row menu commands as messages, to the session; calls
   its `refresh`, `repositoryChanged` and `showChanges`. Of the messages it reads `ready`, to post settings, search
   history and the no-repository state, and `search`, to record the search history; `treeFocus` sets a context key and
-  never reaches the session. Logs the session's `gitFailed` state.
+  never reaches the session. Logs the session's git failures (`gitFailed`, `gitError`).
   Webview strings are localised here (`webviewStrings.ts`, literal `l10n.t` calls for the export tool) and embedded in
   the HTML.
 - `src/webview/`: Preact. Renders state, posts intents.

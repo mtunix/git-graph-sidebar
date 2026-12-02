@@ -10,6 +10,7 @@ import {
   type EmptyState,
   type FileChange,
   type FileLayout,
+  type GitErrorMessage,
   type HistoryRow,
   type ReviewFileMessage,
   type RowMenuContext,
@@ -35,6 +36,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   // Undefined until the first page: the graph mounts with rows, so it can't ask for a page before `ready`.
   const [commits, setCommits] = useState<readonly HistoryRow[]>();
   const [emptyState, setEmptyState] = useState<EmptyState>();
+  const [gitError, setGitError] = useState<GitErrorMessage['error']>();
   const [historyEnded, setHistoryEnded] = useState(false);
   const [files, setFiles] = useState<ReadonlyMap<string, readonly FileChange[]>>(new Map());
   const state = useRef<WebviewState>(
@@ -111,6 +113,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           break;
         case 'emptyState':
           setEmptyState(message);
+          break;
+        case 'gitError':
+          setGitError(message.error);
           break;
         case 'commitFiles':
           setFiles((current) => new Map(current).set(message.hash, message.files));
@@ -282,6 +287,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const loadNextPage = useCallback(() => {
     vscode.postMessage({ type: 'loadNextPage' });
   }, [vscode]);
+  const retry = (): void => {
+    vscode.postMessage({ type: 'retry' });
+  };
   const saveScrollTop = useCallback(
     (scrollTop: number) => {
       saveState({ scrollTop });
@@ -479,6 +487,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         onKeyDown={jumpToMatchOnEnter}
         onInput={changeSearch}
       />
+      {gitError?.nextPage === false && <GitError message={gitError.message} onRetry={retry} />}
       {filtering ? (
         <VirtualList
           key="results"
@@ -502,7 +511,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           renderItem={renderRow}
           listAttributes={treeAttributes}
           activeIndex={focusedIndex}
-          onNearEnd={historyEnded ? undefined : loadNextPage}
+          // Retry reads a failed page again; scrolling doesn't.
+          onNearEnd={historyEnded || gitError?.nextPage === true ? undefined : loadNextPage}
           // Read at mount: the graph remounts where it was before the search.
           restoreScrollTop={state.current.scrollTop}
           reveal={reveal}
@@ -511,6 +521,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
             hover.hide();
             saveScrollTop(scrollTop);
           }}
+          footer={gitError?.nextPage === true && <GitError message={gitError.message} onRetry={retry} />}
         />
       )}
       {hover.target !== undefined && hoveredDetails !== undefined && (
@@ -526,6 +537,19 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Git failed with rows shown; an alert is read out as it appears. */
+function GitError({ message, onRetry }: { readonly message: string; readonly onRetry: () => void }): JSX.Element {
+  return (
+    <div class="git-error" role="alert">
+      <p>{strings.gitFailed}</p>
+      <p class="detail">{message}</p>
+      <button type="button" onClick={onRetry}>
+        {strings.retry}
+      </button>
     </div>
   );
 }

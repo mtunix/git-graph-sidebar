@@ -506,6 +506,27 @@ async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
   }
 }
 
+// A hidden commit fails the reload's git log after the commits above it.
+async function aFailedReloadKeepsTheRowsUntilRetry(repo: FixtureRepo): Promise<void> {
+  const hidden = await repo.commit('hidden');
+  await repo.commit('above hidden');
+  await vscode.commands.executeCommand('workbench.view.explorer');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  await viewReaches(subjectListed('above hidden'), 'commit not listed');
+  const banner = "view.querySelector('.git-error[role=alert]')";
+  const restore = await repo.hideCommit(hidden);
+  try {
+    await vscode.commands.executeCommand('gitGraphSidebar.refresh');
+    await viewReaches(`${banner}?.querySelector('button')?.textContent === 'Retry' && ${subjectListed('above hidden')}`, 'rows not kept under the error');
+  } finally {
+    await restore();
+  }
+
+  await evaluateInView(`${banner}.querySelector('button').click()`);
+
+  await viewReaches(`${banner} === null && ${subjectListed('above hidden')}`, 'error not cleared by Retry');
+}
+
 async function visibleEditor(matches: (uri: vscode.Uri) => boolean): Promise<vscode.TextEditor> {
   let editor: vscode.TextEditor | undefined;
   await waitFor(() => (editor = vscode.window.visibleTextEditors.find((e) => matches(e.document.uri))) !== undefined);
@@ -637,6 +658,7 @@ export async function run(): Promise<void> {
     await keysWalkTheTree(viewRepo);
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
+    await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await thePickerSwitchesTheRepository();
   } finally {
     await viewRepo.dispose();

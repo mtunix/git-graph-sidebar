@@ -26,6 +26,7 @@ export function webviewStrings(): WebviewStrings {
     gitNotFound: vscode.l10n.t("Git not found. Install it or configure it using the 'git.path' setting."),
     noCommits: vscode.l10n.t('No commits yet.'),
     gitFailed: vscode.l10n.t('Git failed to read the history:'),
+    retry: vscode.l10n.t('Retry'),
     repeatedSearchPrefix: vscode.l10n.t('Use {0} only once per search'),
     searchAllBranches: vscode.l10n.t('Search all branches'),
     filterResults: vscode.l10n.t('Filter'),

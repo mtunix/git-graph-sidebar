@@ -10,12 +10,18 @@ import { startSession } from './session';
 
 const ready = { type: 'ready', protocolVersion: PROTOCOL_VERSION };
 const nextPage = { type: 'loadNextPage' };
+const retry = { type: 'retry' };
 const { foreground1: F1, foreground2: F2, historyItemRef: R, historyItemRemoteRef: REMOTE, historyItemBaseRef: BASE } = GraphColor;
 const GRACE = { name: 'Grace Hopper', email: 'grace@example.com' };
 
 /** Git's error, when `message` is the gitFailed state. */
 function gitFailure(message: HostMessage | undefined): string | undefined {
   return message?.type === 'emptyState' && message.reason === 'gitFailed' ? message.message : undefined;
+}
+
+/** Git's error and whether the page below the rows failed, when `message` reports a failure over the rows. */
+function gitErrorOver(message: HostMessage | undefined): [message: string, nextPage: boolean] | undefined {
+  return message?.type === 'gitError' && message.error !== undefined ? [message.error.message, message.error.nextPage] : undefined;
 }
 
 describe('GraphSession', () => {
@@ -182,6 +188,73 @@ describe('GraphSession', () => {
 
       expect(hashes()).toEqual([
         ['rows', [third]],
+        ['rows', [third]],
+        ['appendRows', [second]],
+      ]);
+    });
+
+    it('keeps the loaded rows when a later page fails, and loads that page on retry', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      const restore = await repo.hideCommit(second);
+      start(1);
+      await session.handle(ready);
+
+      await session.handle(nextPage);
+      await restore();
+      await session.handle(retry);
+
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError', 'appendRows', 'gitError']);
+      expect(gitErrorOver(messages[1])).toEqual([expect.stringContaining(second), true]);
+      expect(messages[3]).toEqual({ type: 'gitError' });
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['appendRows', [second]],
+      ]);
+    });
+
+    it('loads a failed page once for a retry made while the previous retry loads it', async () => {
+      const first = await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      const restore = await repo.hideCommit(second);
+      start(1);
+      await session.handle(ready);
+      await session.handle(nextPage);
+      await restore();
+
+      const retrying = session.handle(retry);
+      // The first retry is waiting for git.
+      await new Promise((resolve) => setImmediate(resolve));
+      await Promise.all([retrying, session.handle(retry)]);
+      await session.handle(nextPage);
+
+      expect(hashes()).toEqual([
+        ['rows', [third]],
+        ['appendRows', [second]],
+        ['appendRows', [first]],
+      ]);
+    });
+
+    it("keeps a failed page's error and retry through a failed and a passing ref check", async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      const third = await repo.commit('third');
+      const restore = await repo.hideCommit(second);
+      start(1);
+      await session.handle(ready);
+      await session.handle(nextPage);
+      await restore();
+
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      await session.repositoryChanged();
+      await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
+      await session.repositoryChanged();
+      await session.handle(retry);
+
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError', 'appendRows', 'gitError']);
+      expect(hashes()).toEqual([
         ['rows', [third]],
         ['appendRows', [second]],
       ]);
@@ -1161,15 +1234,82 @@ describe('GraphSession', () => {
       ]);
     });
 
-    it("posts git's error when the ref check fails", async () => {
-      await repo.commit('only');
+    it("keeps the rows when the ref check fails, with git's error until a check succeeds", async () => {
+      const only = await repo.commit('only');
       start(200);
       await session.handle(ready);
 
-      await rm(join(repo.path, '.git'), { recursive: true });
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      await session.repositoryChanged();
+      await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
       await session.repositoryChanged();
 
-      expect(gitFailure(messages.at(-1))).toMatch(/not a git repository/);
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError', 'gitError']);
+      expect(hashes()).toEqual([['rows', [only]]]);
+      expect(gitErrorOver(messages[1])).toEqual([expect.stringMatching(/not a git repository/), false]);
+      expect(messages[2]).toEqual({ type: 'gitError' });
+    });
+
+    it('checks the refs again on retry after the ref check failed', async () => {
+      const first = await repo.commit('first');
+      start(200);
+      await session.handle(ready);
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      await session.repositoryChanged();
+      await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
+
+      const second = await repo.commit('second');
+      await session.handle(retry);
+
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError', 'rows', 'gitError']);
+      expect(hashes()).toEqual([
+        ['rows', [first]],
+        ['rows', [second, first]],
+      ]);
+    });
+
+    it('keeps the rows when a reload fails, and reloads on retry', async () => {
+      const only = await repo.commit('only');
+      start(200);
+      await session.handle(ready);
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      await session.refresh();
+      await rename(join(repo.path, 'git-away'), join(repo.path, '.git'));
+
+      await session.handle(retry);
+
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError', 'rows', 'gitError']);
+      expect(gitErrorOver(messages[1])).toEqual([expect.stringMatching(/not a git repository/), false]);
+      expect(hashes()).toEqual([
+        ['rows', [only]],
+        ['rows', [only]],
+      ]);
+    });
+
+    it('keeps the error of a failed reload when a later ref check finds the refs unchanged', async () => {
+      await repo.commit('first');
+      const second = await repo.commit('second');
+      await repo.commit('third');
+      start(200);
+      await session.handle(ready);
+      const restore = await repo.hideCommit(second);
+      await session.refresh();
+      await restore();
+
+      await session.repositoryChanged();
+
+      expect(messages.map((message) => message.type)).toEqual(['rows', 'gitError']);
+    });
+
+    it("replaces no rows with git's error when a reload after the noCommits state fails", async () => {
+      start(200);
+      await session.handle(ready);
+
+      await rename(join(repo.path, '.git'), join(repo.path, 'git-away'));
+      await session.refresh();
+
+      expect(messages).toHaveLength(2);
+      expect(gitFailure(messages[1])).toMatch(/not a git repository/);
     });
 
     it('reloads the history on refresh after git failed', async () => {

@@ -218,8 +218,45 @@ body {
 
 .empty-state > .detail {
   color: var(--vscode-descriptionForeground);
+}
+
+.empty-state > .detail,
+.git-error > .detail {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Git failed with rows shown: above the graph, or below its last row. */
+.git-error {
+  margin: 4px 8px;
+  padding: 0 8px 8px;
+  color: var(--vscode-inputValidation-errorForeground, inherit);
+  background-color: var(--vscode-inputValidation-errorBackground);
+  border: 1px solid var(--vscode-inputValidation-errorBorder);
+}
+
+.git-error > p {
+  margin: 8px 0 0;
+}
+
+.git-error > button {
+  margin-top: 8px;
+  padding: 2px 14px;
+  font: inherit;
+  color: var(--vscode-button-foreground);
+  background-color: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.git-error > button:hover {
+  background-color: var(--vscode-button-hoverBackground);
+}
+
+.git-error > button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
 }
 
 /* The review's file, coloured like Explorer's active file in an unfocused tree. */
