@@ -1,5 +1,5 @@
-import { setTimeout } from 'node:timers/promises';
-import { afterEach, describe, expect, it } from 'vitest';
+import { Worker } from 'node:worker_threads';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RegexMatcher, RegexTimeoutError } from '../src/core/regexMatcher';
 import type { RegexTerm, SearchCommit } from '../src/core/searchQuery';
 
@@ -16,6 +16,7 @@ describe('RegexMatcher', () => {
 
   afterEach(() => {
     matcher?.close();
+    vi.restoreAllMocks();
   });
 
   it('matches a commit when each term has a pattern matching its field', async () => {
@@ -53,17 +54,13 @@ describe('RegexMatcher', () => {
   });
 
   it('terminates the worker when a batch fails, so its pattern stops backtracking', async () => {
+    const terminate = vi.spyOn(Worker.prototype, 'terminate');
     const abort = new AbortController();
     matcher = new RegexMatcher(slowTerms, abort.signal);
     const matching = matcher.match([slowCommit]);
-    await setTimeout(200);
     abort.abort();
     await matching.catch(() => undefined);
 
-    const before = process.cpuUsage();
-    await setTimeout(300);
-    const { user } = process.cpuUsage(before);
-
-    expect(user / 1000).toBeLessThan(150);
+    expect(terminate).toHaveBeenCalledOnce();
   });
 });
