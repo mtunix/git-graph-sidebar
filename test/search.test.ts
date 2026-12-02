@@ -49,14 +49,19 @@ describe('GraphSession search', () => {
     return error !== undefined && 'message' in error ? error.message : undefined;
   }
 
-  /** Subjects of a completed search's matches. */
-  async function found(text: string, toggles: Toggles = {}): Promise<string[]> {
+  /** The results of a search that completed without error. */
+  async function completed(text: string, toggles: Toggles): Promise<SearchResultsMessage[]> {
     const message = searchMessage(text, toggles);
     await session.handle(message);
     const results = resultsOf(message.id);
     expect(results.at(-1)).toMatchObject({ done: true });
     expect(results.filter((r) => r.error !== undefined)).toEqual([]);
-    return results.flatMap((r) => r.rows.map((row) => row.subject));
+    return results;
+  }
+
+  /** Subjects of a completed search's matches. */
+  async function found(text: string, toggles: Toggles = {}): Promise<string[]> {
+    return (await completed(text, toggles)).flatMap((r) => r.rows.map((row) => row.subject));
   }
 
   /** A git running the sh `script`, in which `wait_gate` blocks until `open`: a slow git, paused where the test says. */
@@ -213,11 +218,9 @@ describe('GraphSession search', () => {
     expect(await found('needle')).toEqual(['needle on other']);
   });
 
-  /** The "search all branches" flag of each message of a completed search. */
-  async function allBranchesFlags(text: string, toggles: Toggles = {}): Promise<boolean[]> {
-    const message = searchMessage(text, toggles);
-    await session.handle(message);
-    return resultsOf(message.id).map((r) => r.canSearchAllBranches);
+  /** Distinct across a completed search's messages, whose count follows git's output chunks. */
+  async function distinctAllBranchesFlags(text: string, toggles: Toggles = {}): Promise<boolean[]> {
+    return [...new Set((await completed(text, toggles)).map((r) => r.canSearchAllBranches))];
   }
 
   it.each<{ readonly filter: RefFilter; readonly flag: boolean }>([
@@ -234,14 +237,14 @@ describe('GraphSession search', () => {
     await repo.checkout('main');
     start({ refFilter: filter });
 
-    expect(await allBranchesFlags('needle')).toEqual([flag, flag, flag]);
+    expect(await distinctAllBranchesFlags('needle')).toEqual([flag]);
   });
 
   it('flags no "search all branches" when Auto draws every ref', async () => {
     await repo.commit('needle');
     start();
 
-    expect(await allBranchesFlags('needle')).toEqual([false, false, false]);
+    expect(await distinctAllBranchesFlags('needle')).toEqual([false]);
   });
 
   it('flags no "search all branches" when the refs outside the ref filter hold no commit it lacks', async () => {
@@ -254,7 +257,7 @@ describe('GraphSession search', () => {
     await repo.merge('merge', 'merged');
     start();
 
-    expect(await allBranchesFlags('needle')).toEqual([false, false, false]);
+    expect(await distinctAllBranchesFlags('needle')).toEqual([false]);
   });
 
   it('searches all branches when asked, and flags no broader search', async () => {
@@ -267,7 +270,7 @@ describe('GraphSession search', () => {
     start({ refFilter: ['refs/heads/main'] });
 
     expect(await found('needle', { allBranches: true })).toEqual(['needle on main', 'needle on other']);
-    expect(await allBranchesFlags('needle', { allBranches: true })).toEqual([false, false, false]);
+    expect(await distinctAllBranchesFlags('needle', { allBranches: true })).toEqual([false]);
   });
 
   it('keeps a detached HEAD, which is no branch, in a search of all branches', async () => {
