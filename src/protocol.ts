@@ -1,5 +1,5 @@
 /** Messages between the webview and the graph session. Bump the version on any breaking change. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface CommitRow {
   readonly hash: string;
@@ -233,9 +233,15 @@ export interface ShowInGraphMessage {
   readonly hash: string;
 }
 
+/** Webview → host: Retry on a `gitError`; reads again what failed. */
+export interface RetryMessage {
+  readonly type: 'retry';
+}
+
 export type WebviewMessage =
   | ReadyMessage
   | LoadNextPageMessage
+  | RetryMessage
   | ExpandCommitMessage
   | OpenDiffMessage
   | SetRefFilterMessage
@@ -324,6 +330,13 @@ export type EmptyState =
 /** Host → webview: replaces the rows until the next `rows`. */
 export type EmptyStateMessage = { readonly type: 'emptyState' } & EmptyState;
 
+/** Host → webview: git failed with rows shown, which stay; absent `error` once a read succeeds. */
+export interface GitErrorMessage {
+  readonly type: 'gitError';
+  /** `nextPage`: reading the page below the loaded rows failed; otherwise the ref check or a reload did. */
+  readonly error?: { readonly message: string; readonly nextPage: boolean };
+}
+
 /** Host → webview: whether commits have a page on the linked remote's web UI; sent when that changes, `false` until then. */
 export interface CommitLinksMessage {
   readonly type: 'commitLinks';
@@ -383,6 +396,7 @@ export type HostMessage =
   | SearchGraphMessage
   | SearchHistoryMessage
   | EmptyStateMessage
+  | GitErrorMessage
   | ShowHoverMessage
   | RevealCommitMessage;
 
@@ -398,6 +412,7 @@ const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   searchGraph: true,
   searchHistory: true,
   emptyState: true,
+  gitError: true,
   showHover: true,
   revealCommit: true,
 };
@@ -456,6 +471,7 @@ export const WEBVIEW_STRING_KEYS = [
   'gitNotFound',
   'noCommits',
   'gitFailed',
+  'retry',
   'repeatedSearchPrefix',
   'searchAllBranches',
   'filterResults',
@@ -480,8 +496,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     if (value.type === 'ready' && 'protocolVersion' in value && value.protocolVersion === PROTOCOL_VERSION) {
       return { type: 'ready', protocolVersion: PROTOCOL_VERSION };
     }
-    if (value.type === 'loadNextPage') {
-      return { type: 'loadNextPage' };
+    if (value.type === 'loadNextPage' || value.type === 'retry') {
+      return { type: value.type };
     }
     if (isHashOnlyType(value.type) && 'hash' in value && isObjectName(value.hash)) {
       return { type: value.type, hash: value.hash };

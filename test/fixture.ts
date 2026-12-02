@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -125,6 +125,15 @@ export class FixtureRepo {
 
   async push(remote: string, branch: string, options: { readonly setUpstream?: boolean } = {}): Promise<void> {
     await this.git('push', '--quiet', ...(options.setUpstream === true ? ['--set-upstream'] : []), remote, branch);
+  }
+
+  /** Moves a commit's object away: git log then streams the commits above it from the commit graph, and fails. Returns
+   * the restore. */
+  async hideCommit(hash: string): Promise<() => Promise<void>> {
+    await this.git('commit-graph', 'write', '--reachable');
+    const object = join(this.path, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
+    await rename(object, `${object}.away`);
+    return () => rename(`${object}.away`, object);
   }
 
   async dispose(): Promise<void> {

@@ -25,6 +25,8 @@ export interface VirtualListProps<T> {
   readonly listAttributes?: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'>;
   /** The `<ul>`'s active descendant while rendered. */
   readonly activeIndex?: number;
+  /** Below the last item, scrolling with the list. */
+  readonly footer?: ComponentChildren;
 }
 
 export function virtualRowId(index: number): string {
@@ -44,6 +46,7 @@ export function VirtualList<T>({
   scrollTo,
   listAttributes,
   activeIndex = -1,
+  footer,
 }: VirtualListProps<T>): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -144,6 +147,7 @@ export function VirtualList<T>({
           <Fragment key={itemKey(item)}>{renderItem(item, start + i)}</Fragment>
         ))}
       </ul>
+      {footer}
     </div>
   );
 }

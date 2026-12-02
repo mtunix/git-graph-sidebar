@@ -317,6 +317,8 @@ function createSession(
         // The view shows git's error; the log keeps it.
         if (message.type === 'emptyState' && message.reason === 'gitFailed') {
           log.error(message.message);
+        } else if (message.type === 'gitError' && message.error !== undefined) {
+          log.error(message.error.message);
         }
         void webview.postMessage(message);
       },

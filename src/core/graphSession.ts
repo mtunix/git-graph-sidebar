@@ -85,11 +85,14 @@ interface HistoryGraph {
   /** The refs the ref filter draws. */
   readonly drawn: readonly HistoryRef[];
   /** Absent when no ref is drawn. */
-  readonly log: GitFieldStream | undefined;
+  log: GitFieldStream | undefined;
   readonly layout: LaneLayout;
   /** Absent when the linked remote's host is unknown. */
   readonly commitUrl: CommitUrl | undefined;
 }
+
+/** `refCheck`: on a repository change; `reload`: a new history's first page while the previous one's rows are shown. */
+type FailedRead = 'refCheck' | 'reload' | 'nextPage';
 
 /** Hash, parents, subject, refs, author name, author date; `parseCommits` reads them by position. */
 const LOG_FIELDS = ['%H', '%P', '%s', '%D', '%an', '%at'];
@@ -120,6 +123,10 @@ export class GraphSession {
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
   /** As last posted since the view's `ready`. */
   private commitLinks = false;
+  /** The view shows rows, not an empty state; a git failure then keeps them. */
+  private rowsShown = false;
+  /** What Retry runs: the read whose failure the view shows over its rows. */
+  private failedRead: { readonly read: FailedRead; readonly retry: () => Promise<void> } | undefined;
 
   constructor(
     private readonly options: GraphSessionOptions,
@@ -197,11 +204,16 @@ export class GraphSession {
           this.host.post(this.reviewFile);
         }
         this.commitLinks = false;
+        this.rowsShown = false;
+        this.failedRead = undefined;
         this.resetHistory();
         await this.loadNextPage();
         return;
       case 'loadNextPage':
         await this.loadNextPage();
+        return;
+      case 'retry':
+        await this.failedRead?.retry();
         return;
       case 'setRefFilter':
         this.filter = request.filter;
@@ -331,12 +343,15 @@ export class GraphSession {
         readRefs(this.options.gitPath, this.options.repositoryRoot, history.signal),
       ]);
     } catch (error) {
-      if (!history.signal.aborted) {
-        this.postGitFailure(error);
+      if (!history.signal.aborted && this.refCheckOwnsFailure) {
+        this.postGitFailure(error, 'refCheck', () => this.reloadIfRefsMoved());
       }
       return;
     }
     if (isDeepStrictEqual(shown, current)) {
+      if (this.refCheckOwnsFailure) {
+        this.clearGitFailure();
+      }
       return;
     }
     await this.reload();
@@ -351,8 +366,27 @@ export class GraphSession {
     await this.loadNextPage();
   }
 
-  private postGitFailure(error: unknown): void {
-    this.host.post({ type: 'emptyState', reason: 'gitFailed', message: error instanceof Error ? error.message : String(error) });
+  /** A failed reload or page keeps its error and Retry through ref checks: the refs alone don't fix them. */
+  private get refCheckOwnsFailure(): boolean {
+    return this.failedRead === undefined || this.failedRead.read === 'refCheck';
+  }
+
+  /** Rows shown stay, with the failure over them; otherwise the failure replaces the view. */
+  private postGitFailure(error: unknown, read: FailedRead, retry: () => Promise<void>): void {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!this.rowsShown) {
+      this.host.post({ type: 'emptyState', reason: 'gitFailed', message });
+      return;
+    }
+    this.failedRead = { read, retry };
+    this.host.post({ type: 'gitError', error: { message, nextPage: read === 'nextPage' } });
+  }
+
+  private clearGitFailure(): void {
+    if (this.failedRead !== undefined) {
+      this.failedRead = undefined;
+      this.host.post({ type: 'gitError' });
+    }
   }
 
   /** Cancels loading; the next page starts over from the newest commit. */
@@ -381,17 +415,7 @@ export class GraphSession {
     const refs = await readRefs(gitPath, repositoryRoot, signal);
     const drawn = selectRefs(refs, filter);
     const revisions = revisionsOf(drawn);
-    const log =
-      revisions.length === 0
-        ? undefined
-        : new GitFieldStream(
-            gitPath,
-            repositoryRoot,
-            'log',
-            ['-z', '--topo-order', '--decorate=full', `--format=${LOG_FIELDS.join('%x00')}`, '--stdin', '--'],
-            signal,
-            revisions.join('\n'),
-          );
+    const log = revisions.length === 0 ? undefined : this.openLog(revisions, signal, 0);
     const addIncomingChanges = shownChanges.incoming && draws(drawn, refs.upstream);
     const addOutgoingChanges = shownChanges.outgoing && draws(drawn, refs.current);
     const layout = new LaneLayout({
@@ -404,7 +428,35 @@ export class GraphSession {
     return { refs, drawn, log, layout, commitUrl: remote === undefined ? undefined : commitUrlFor(remote.fetchUrl) };
   }
 
-  /** Posts the first page as `rows`, later ones as `appendRows`; an empty first page or a git failure as `emptyState`. */
+  /** The history of `revisions` from its `skip`th commit. */
+  private openLog(revisions: readonly string[], signal: AbortSignal, skip: number): GitFieldStream {
+    const { gitPath, repositoryRoot } = this.options;
+    return new GitFieldStream(
+      gitPath,
+      repositoryRoot,
+      'log',
+      ['-z', '--topo-order', '--decorate=full', `--format=${LOG_FIELDS.join('%x00')}`, `--skip=${String(skip)}`, '--stdin', '--'],
+      signal,
+      revisions.join('\n'),
+    );
+  }
+
+  /** Reads the failed page again from a new log past the loaded commits: a failed log stays failed. */
+  private async retryPage(history: History): Promise<void> {
+    const graph = await history.graph;
+    if (history !== this.history || graph.log === undefined) {
+      return;
+    }
+    // A log reopened under a page being read would start behind that page.
+    if (history.loading !== undefined) {
+      await history.loading;
+      return;
+    }
+    graph.log = this.openLog(revisionsOf(graph.drawn), history.signal, history.positions.size);
+    await this.loadNextPage();
+  }
+
+  /** Posts the first page as `rows`, later ones as `appendRows`; an empty first page as `emptyState`. */
   private async readPage(history: History): Promise<void> {
     const { signal } = history;
     let graph: HistoryGraph;
@@ -416,7 +468,11 @@ export class GraphSession {
     } catch (error) {
       if (!signal.aborted) {
         history.ended = true;
-        this.postGitFailure(error);
+        if (history.posted) {
+          this.postGitFailure(error, 'nextPage', () => this.retryPage(history));
+        } else {
+          this.postGitFailure(error, 'reload', () => this.reload());
+        }
       }
       return;
     }
@@ -443,9 +499,11 @@ export class GraphSession {
     if (history.posted) {
       this.host.post({ type: 'appendRows', rows });
     } else {
-      this.host.post(rows.length === 0 ? { type: 'emptyState', reason: 'noCommits' } : { type: 'rows', rows });
+      this.rowsShown = rows.length > 0;
+      this.host.post(this.rowsShown ? { type: 'rows', rows } : { type: 'emptyState', reason: 'noCommits' });
       history.posted = true;
     }
+    this.clearGitFailure();
     history.ended = commits.length === 0;
     for (const { id } of commits) {
       history.positions.set(id, history.positions.size);
@@ -455,7 +513,7 @@ export class GraphSession {
   /** Loads pages until the commit is loaded; resolves silently when the graph does not draw it. */
   private async showInGraph(hash: string): Promise<void> {
     const history = this.history;
-    // A failed graph is posted as the empty state by `readPage`.
+    // `readPage` posts a failed graph.
     const graph = await history?.graph.catch(() => undefined);
     if (history === undefined || graph === undefined) {
       return;
