@@ -764,7 +764,7 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
 
     // The view's session belongs to the first test's repository, so the diff opens the way the session opens it.
-    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent }, { status: 'M', path: 'a.txt' }, true));
+    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent, parents: [parent] }, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
     assert.ok(await waitForChangeButtons(true), 'no change buttons in the title of an extension diff');
     a.selection = new vscode.Selection(0, 0, 0, 0);
@@ -825,7 +825,7 @@ async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
     });
     await openInGit(repo);
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
-    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent }, { status: 'M', path: 'a.txt' }, true));
+    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent, parents: [parent] }, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
     a.selection = new vscode.Selection(2, 0, 2, 0);
     await sleep(500);

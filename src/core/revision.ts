@@ -18,17 +18,25 @@ export interface RevisionFile {
   readonly base?: string;
 }
 
-/** What a diff compares: a commit against its first or a chosen parent, or a changes row's range, its tip against the
- * merge base. */
-export interface Comparison {
-  /** The commit, or the range's tip. */
+/** What a diff compares: a commit against one of its parents, or a changes row's range, its tip against the merge base. */
+export type Comparison = CommitComparison | RangeComparison;
+
+export interface CommitComparison {
   readonly commit: string;
-  /** The parent, absent for a root commit; or the merge base. */
+  /** One of `parents`; absent for a root commit. */
   readonly base: string | undefined;
-  /** Present for a range. */
-  readonly direction?: ChangesDirection;
-  /** The commit's, first parent first; tells a chosen parent from the first. */
-  readonly parents?: readonly string[];
+  /** First parent first; tells a merge's chosen parent from its first. */
+  readonly parents: readonly string[];
+  readonly direction?: undefined;
+}
+
+export interface RangeComparison {
+  /** The range's tip. */
+  readonly commit: string;
+  /** The merge base. */
+  readonly base: string;
+  readonly direction: ChangesDirection;
+  readonly parents?: undefined;
 }
 
 /** A diff for the host to open: `left` is the base's side, `right` the commit's. */
@@ -49,18 +57,19 @@ export interface UriParts {
 export type RevisionContent = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'binary' };
 
 /** The diff of `file` as `comparison` changes it. */
-export function toDiffRequest(repositoryRoot: string, { commit, base, direction, parents }: Comparison, file: FileChange, preview: boolean): DiffRequest {
+export function toDiffRequest(repositoryRoot: string, comparison: Comparison, file: FileChange, preview: boolean): DiffRequest {
+  const { commit, base, direction } = comparison;
   const { path } = file;
   const left: RevisionFile =
     file.status === 'A' || base === undefined ? { repositoryRoot, path } : { repositoryRoot, revision: base, path: file.oldPath ?? path };
-  const namesBase = base !== undefined && (direction !== undefined || (parents !== undefined && base !== parents[0]));
+  const namesBase = base !== undefined && (comparison.direction !== undefined || base !== comparison.parents[0]);
   const range = { ...(direction === undefined ? {} : { direction }), ...(namesBase ? { base } : {}) };
   const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit, ...range } : { repositoryRoot, revision: commit, path, ...range };
   return { commit, left, right, preview };
 }
 
 /** The commit or range whose diff shows `file` on its right side; undefined for a left side. */
-export function shownComparison(file: RevisionFile): (Omit<Comparison, 'base'> & { readonly base?: string }) | undefined {
+export function shownComparison(file: RevisionFile): Pick<RevisionFile, 'direction' | 'base'> & { readonly commit: string } | undefined {
   const commit = file.revision ?? file.commit;
   if (commit === undefined) {
     return undefined;

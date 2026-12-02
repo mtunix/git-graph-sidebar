@@ -2,9 +2,7 @@ import type { FileChange } from '../protocol';
 import { runGit } from './git';
 import { shownComparison, type Comparison, type RevisionFile } from './revision';
 
-export interface ComparedFiles extends Comparison {
-  readonly files: readonly FileChange[];
-}
+export type ComparedFiles = Comparison & { readonly files: readonly FileChange[] };
 
 /** Changes of `hash` against `parent`, or its first parent (root commits: against the empty tree), with renames; rejects
  * a `parent` that `hash` does not have. */
@@ -23,9 +21,11 @@ export async function readShownFiles(gitPath: string, file: RevisionFile, signal
     return undefined;
   }
   const { commit, direction, base } = shown;
-  return direction === undefined
-    ? readCommitFiles(gitPath, file.repositoryRoot, commit, base, signal)
-    : readComparedFiles(gitPath, file.repositoryRoot, { commit, base, direction }, signal);
+  if (direction === undefined) {
+    return readCommitFiles(gitPath, file.repositoryRoot, commit, base, signal);
+  }
+  // `toRevisionUri` names every range's base.
+  return base === undefined ? undefined : readComparedFiles(gitPath, file.repositoryRoot, { commit, base, direction }, signal);
 }
 
 /** Changes of `comparison.commit` against its base (none: the empty tree), with renames. */
