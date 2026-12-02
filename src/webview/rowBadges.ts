@@ -4,9 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 // Ported from microsoft/vscode 1.148.0, src/vs/workbench/contrib/scm/browser/scmHistoryViewPane.ts
-// (HistoryItemRenderer._renderBadges) with `scm.graph.badges` at its default, `filter`.
+// (HistoryItemRenderer._renderBadges).
 
-import type { CommitRef, GraphColor } from '../protocol';
+import type { BadgeMode, CommitRef, GraphColor } from '../protocol';
 
 /** One badge: a ref's icon and colour, the number of refs it stands for, and the name of a single ref. */
 export interface RefBadgeModel {
@@ -16,16 +16,16 @@ export interface RefBadgeModel {
   readonly name?: string;
 }
 
-/** A row's badges: the first ref by name if coloured, then one badge per colour and kind; uncoloured refs get none. */
-export function rowBadges(refs: readonly CommitRef[]): RefBadgeModel[] {
+/** A row's badges: the first ref by name if coloured, then one badge per colour and kind; uncoloured refs only with `all`. */
+export function rowBadges(refs: readonly CommitRef[], mode: BadgeMode): RefBadgeModel[] {
   const badges: RefBadgeModel[] = [];
   const [first, ...rest] = refs;
   if (first?.color !== undefined) {
     badges.push({ kind: first.kind, color: first.color, count: 1, name: first.name });
   }
-  const counts = new Map<GraphColor, Map<CommitRef['kind'], number>>();
-  for (const { color, kind } of rest) {
-    if (color !== undefined) {
+  const counts = new Map<GraphColor | undefined, Map<CommitRef['kind'], number>>();
+  for (const { color, kind } of first?.color === undefined ? refs : rest) {
+    if (color !== undefined || mode === 'all') {
       const byKind = counts.get(color) ?? new Map<CommitRef['kind'], number>();
       counts.set(color, byKind.set(kind, (byKind.get(kind) ?? 0) + 1));
     }

@@ -267,6 +267,7 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
 
 // Global state outlives the run, so the test sets each layout through its command.
 async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<void> {
+  const scm = vscode.workspace.getConfiguration('scm');
   try {
     const hash = await repo.commit('nest me', { files: { 'a.txt': 'a\n', 'src/core/x.txt': 'x\n' } });
     await vscode.commands.executeCommand('workbench.view.explorer');
@@ -286,7 +287,13 @@ async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<
     await evaluateInView(`${nested}.click()`);
     await visibleEditor((uri) => uri.scheme === REVISION_SCHEME && uri.path === '/src/core/x.txt' && uri.query.includes(hash));
     await viewReaches("view.querySelector('.row.current .name')?.textContent === 'x.txt'", 'nested file not marked');
+
+    const folders = "[...view.querySelectorAll('.row.folder .name')].map((name) => name.textContent).join()";
+    await viewReaches(`${folders} === 'src/core'`, 'single-child folders not compacted');
+    await scm.update('compactFolders', false, vscode.ConfigurationTarget.Global);
+    await viewReaches(`${folders} === 'src,core'`, 'folders still compacted with scm.compactFolders off');
   } finally {
+    await scm.update('compactFolders', undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('gitGraphSidebar.viewAsList');
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   }

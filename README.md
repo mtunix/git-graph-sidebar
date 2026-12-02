@@ -56,6 +56,9 @@ author:alice msg:"fix crash" after:2026-01-01
 | `gitGraphSidebar.pageSize`         | `200`   | Commits loaded per page as you scroll.                                    |
 | `gitGraphSidebar.showAuthorAndDate`| `false` | Author and relative date at the end of each row.                          |
 
+It also follows the Source Control graph's own `scm.graph.badges`, `scm.graph.showIncomingChanges`,
+`scm.graph.showOutgoingChanges` and `scm.compactFolders`.
+
 You can drag the view anywhere either way.
 
 ## F7 clashes with keymap extensions

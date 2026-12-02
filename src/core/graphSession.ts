@@ -38,6 +38,14 @@ export interface GraphSessionOptions {
   readonly pageSize: number;
   /** Auto when absent. */
   readonly refFilter?: RefFilter | undefined;
+  /** Both when absent. */
+  readonly shownChanges?: ShownChanges | undefined;
+}
+
+/** Which changes rows the graph adds: `scm.graph.showIncomingChanges`, `scm.graph.showOutgoingChanges`. */
+export interface ShownChanges {
+  readonly incoming: boolean;
+  readonly outgoing: boolean;
 }
 
 /** A file for the host to show; `missing`: a repository-relative path that is no longer a file in the working tree. */
@@ -104,6 +112,7 @@ export class GraphSession {
   private readonly lifetime = new AbortController();
   private history: History | undefined;
   private filter: RefFilter;
+  private shownChanges: ShownChanges;
   private searchAbort = new AbortController();
   private searchRun: SearchRun | undefined;
   // Commits are immutable, so a commit's file list never goes stale.
@@ -117,6 +126,7 @@ export class GraphSession {
     private readonly host: SessionHost,
   ) {
     this.filter = options.refFilter ?? 'auto';
+    this.shownChanges = options.shownChanges ?? { incoming: true, outgoing: true };
   }
 
   get refFilter(): RefFilter {
@@ -141,6 +151,12 @@ export class GraphSession {
   /** The Refresh button: reloads the history. */
   refresh(): Promise<void> {
     return this.untilDisposed(this.reload());
+  }
+
+  /** Reloads the history as deep as loaded, with these changes rows. */
+  showChanges(shown: ShownChanges): Promise<void> {
+    this.shownChanges = shown;
+    return this.history === undefined ? Promise.resolve() : this.refresh();
   }
 
   /** Built-in Git saw the repository change; reloads the history when a ref moved. */
@@ -357,10 +373,10 @@ export class GraphSession {
   private openHistory(firstPage = this.options.pageSize): History {
     const abort = new AbortController();
     const signal = AbortSignal.any([this.lifetime.signal, abort.signal]);
-    return { abort, signal, graph: this.openGraph(this.filter, signal), firstPage, posted: false, positions: new Map(), ended: false, loading: undefined };
+    return { abort, signal, graph: this.openGraph(this.filter, this.shownChanges, signal), firstPage, posted: false, positions: new Map(), ended: false, loading: undefined };
   }
 
-  private async openGraph(filter: RefFilter, signal: AbortSignal): Promise<HistoryGraph> {
+  private async openGraph(filter: RefFilter, shownChanges: ShownChanges, signal: AbortSignal): Promise<HistoryGraph> {
     const { gitPath, repositoryRoot } = this.options;
     const refs = await readRefs(gitPath, repositoryRoot, signal);
     const drawn = selectRefs(refs, filter);
@@ -376,8 +392,8 @@ export class GraphSession {
             signal,
             revisions.join('\n'),
           );
-    const addIncomingChanges = draws(drawn, refs.upstream);
-    const addOutgoingChanges = draws(drawn, refs.current);
+    const addIncomingChanges = shownChanges.incoming && draws(drawn, refs.upstream);
+    const addOutgoingChanges = shownChanges.outgoing && draws(drawn, refs.current);
     const layout = new LaneLayout({
       ...layoutOptions(refs, drawn),
       addIncomingChanges,

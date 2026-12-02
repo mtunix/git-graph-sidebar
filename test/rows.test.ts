@@ -11,7 +11,7 @@ const outgoing: ChangesRow = { direction: 'outgoing', ref: 'main', graph };
 
 describe('flattenRows', () => {
   it('puts the files of an expanded commit right below it, in list order, numbered among themselves', () => {
-    expect(flattenRows([first, second], new Set([first.hash]), new Map([[first.hash, [added, deleted]]]), 'list')).toEqual([
+    expect(flattenRows([first, second], new Set([first.hash]), new Map([[first.hash, [added, deleted]]]), 'list', true)).toEqual([
       { kind: 'commit', commit: first, position: 1 },
       { kind: 'file', commit: first, file: added, position: 1, setSize: 2 },
       { kind: 'file', commit: first, file: deleted, position: 2, setSize: 2 },
@@ -21,7 +21,7 @@ describe('flattenRows', () => {
 
   it('nests the files of an expanded commit under their folders in tree layout', () => {
     const nested: FileChange = { status: 'M', path: 'src/c.txt' };
-    expect(flattenRows([first, second], new Set([first.hash]), new Map([[first.hash, [added, nested]]]), 'tree')).toEqual([
+    expect(flattenRows([first, second], new Set([first.hash]), new Map([[first.hash, [added, nested]]]), 'tree', true)).toEqual([
       { kind: 'commit', commit: first, position: 1 },
       { kind: 'file', commit: first, file: added, depth: 0, position: 1, setSize: 2 },
       { kind: 'folder', commit: first, path: 'src', name: 'src', depth: 0, position: 2, setSize: 2 },
@@ -32,7 +32,7 @@ describe('flattenRows', () => {
 
   it('numbers tree rows among the siblings in their folder', () => {
     const files = ['a/1', 'a/b/2', 'a/b/3', 'a/4', 'c/5', '6'].map((path): FileChange => ({ status: 'M', path }));
-    const rows = flattenRows([first], new Set([first.hash]), new Map([[first.hash, files]]), 'tree');
+    const rows = flattenRows([first], new Set([first.hash]), new Map([[first.hash, files]]), 'tree', true);
     expect(rows.map((row) => [rowKey(row), row.position, 'setSize' in row ? row.setSize : undefined])).toEqual([
       [first.hash, 1, undefined],
       [`${first.hash}:a/`, 1, 3],
@@ -48,15 +48,15 @@ describe('flattenRows', () => {
   });
 
   it('shows no files for a collapsed commit whose files are loaded', () => {
-    expect(flattenRows([first], new Set(), new Map([[first.hash, [added]]]), 'list')).toEqual([{ kind: 'commit', commit: first, position: 1 }]);
+    expect(flattenRows([first], new Set(), new Map([[first.hash, [added]]]), 'list', true)).toEqual([{ kind: 'commit', commit: first, position: 1 }]);
   });
 
   it('shows an expanded commit without files until they arrive', () => {
-    expect(flattenRows([first], new Set([first.hash]), new Map(), 'list')).toEqual([{ kind: 'commit', commit: first, position: 1 }]);
+    expect(flattenRows([first], new Set([first.hash]), new Map(), 'list', true)).toEqual([{ kind: 'commit', commit: first, position: 1 }]);
   });
 
   it('lists a changes row as it is, between commits, numbered among them', () => {
-    expect(flattenRows([outgoing, first], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list')).toEqual([
+    expect(flattenRows([outgoing, first], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list', true)).toEqual([
       { kind: 'changes', changes: outgoing, position: 1 },
       { kind: 'commit', commit: first, position: 2 },
       { kind: 'file', commit: first, file: added, position: 1, setSize: 1 },
@@ -76,7 +76,7 @@ describe('rowKey', () => {
 describe('flattenResults', () => {
   it('puts the files of an expanded search result right below it', () => {
     const result = { hash: first.hash, subject: 'first', refs: [], author: 'Ada Lovelace', authorDate: 0 };
-    expect(flattenResults([result], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list')).toEqual([
+    expect(flattenResults([result], new Set([first.hash]), new Map([[first.hash, [added]]]), 'list', true)).toEqual([
       { kind: 'commit', commit: result, position: 1 },
       { kind: 'file', commit: result, file: added, position: 1, setSize: 1 },
     ]);

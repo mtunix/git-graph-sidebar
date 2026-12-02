@@ -12,12 +12,12 @@ const outgoing: ChangesRow = { direction: 'outgoing', ref: 'main', graph };
 
 // Rows: 0 outgoing, 1 first (expanded), 2 a.txt, 3 b.txt, 4 second (collapsed).
 const expanded = new Set([first.hash]);
-const rows = flattenRows([outgoing, first, second], expanded, new Map([[first.hash, [a, b]]]), 'list');
+const rows = flattenRows([outgoing, first, second], expanded, new Map([[first.hash, [a, b]]]), 'list', true);
 // Expanded, files not yet arrived: 0 first, 1 second.
-const loading = flattenRows([first, second], expanded, new Map(), 'list');
+const loading = flattenRows([first, second], expanded, new Map(), 'list', true);
 // Tree layout: 0 first, 1 src/, 2 src/c.txt, 3 src/d.txt, 4 e.txt, 5 second.
 const nested = (path: string): FileChange => ({ status: 'M', path });
-const tree = flattenRows([first, second], expanded, new Map([[first.hash, [nested('src/c.txt'), nested('src/d.txt'), nested('e.txt')]]]), 'tree');
+const tree = flattenRows([first, second], expanded, new Map([[first.hash, [nested('src/c.txt'), nested('src/d.txt'), nested('e.txt')]]]), 'tree', true);
 
 const key = (name: string, modifiers: Partial<Omit<KeyInput, 'key'>> = {}): KeyInput => ({
   key: name,
