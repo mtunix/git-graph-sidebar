@@ -51,12 +51,13 @@ export class ReviewController implements vscode.Disposable {
   private readonly echoes = new CursorEchoes();
   private readonly selectionListener = vscode.window.onDidChangeTextEditorSelection(({ textEditor, selections }) => {
     const line = (selections[0]?.active.line ?? 0) + 1;
-    if (this.echoes.owes(textEditor.document.uri.toString(), line)) {
+    if (this.echoes.isEchoOrOlder(textEditor.document.uri.toString(), line)) {
       return;
     }
     void this.enqueue(async () => {
       const review = this.review;
-      if (review?.uri === textEditor.document.uri.toString()) {
+      // Commands queued ahead of the event may have moved the cursor on since; the next command reads it anew.
+      if (review?.uri === textEditor.document.uri.toString() && textEditor.selection.active.line + 1 === line) {
         await this.apply(textEditor, step(review.state, { type: 'cursorMoved', line }));
       }
     });

@@ -7,13 +7,12 @@ export class CursorEchoes {
     this.pending.push({ uri, line });
   }
 
-  /** Whether the document's selection event is one of our moves'; the document's moves up to that one are then paid. */
-  owes(uri: string, line: number): boolean {
+  /** Whether the document's selection event is one of our moves', which pays the moves up to it, or older than a move
+   * still owed: the editor reports moves in the order it makes them. */
+  isEchoOrOlder(uri: string, line: number): boolean {
     const mine = this.pending.filter((echo) => echo.uri === uri);
-    const paid = mine.findIndex((echo) => echo.line === line);
-    // Another move pays all of the document's older moves; a move of the user's, all of them.
-    const settled = new Set(paid === -1 ? mine : mine.slice(0, paid + 1));
-    this.pending = this.pending.filter((echo) => !settled.has(echo));
-    return paid !== -1;
+    const paid = new Set(mine.slice(0, mine.findIndex((echo) => echo.line === line) + 1));
+    this.pending = this.pending.filter((echo) => !paid.has(echo));
+    return mine.length > 0;
   }
 }
