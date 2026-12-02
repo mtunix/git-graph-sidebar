@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { basename, relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import { RepositorySelection } from '../core/repositorySelection';
 import type { NoRepositoryReason } from '../protocol';
@@ -40,6 +40,22 @@ export class Repositories implements vscode.Disposable {
   /** The root of the open repository holding `uri`; undefined until `ready`. */
   rootOf(uri: vscode.Uri): string | undefined {
     return this.api?.getRepository(uri)?.rootUri.fsPath;
+  }
+
+  /** The open repository holding `uri` and the repository-relative, `/`-separated path; tells the user when there is none. */
+  async locate(uri: vscode.Uri): Promise<{ readonly root: string; readonly path: string } | undefined> {
+    await this.ready;
+    const root = this.rootOf(uri);
+    if (root === undefined) {
+      void vscode.window.showInformationMessage(vscode.l10n.t('{0} is in no open Git repository.', uri.fsPath));
+      return undefined;
+    }
+    return { root, path: relative(root, uri.fsPath).split(sep).join('/') };
+  }
+
+  /** Built-in Git's git binary; undefined until `ready`. */
+  get gitPath(): string | undefined {
+    return this.api?.git.path;
   }
 
   /** Shows `root`, an open repository, for a command that acts on it. */

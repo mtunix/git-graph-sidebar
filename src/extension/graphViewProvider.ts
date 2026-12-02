@@ -46,8 +46,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   static readonly viewIds = ['gitGraphSidebar.graph', 'gitGraphSidebar.activityBarGraph'] as const;
   /** In resolution order; the last one is live. */
   private readonly views = new Set<HostedView>();
-  /** `showSearch`'s search until its view's page is ready for it. */
-  private pendingSearch: { readonly viewId: string; readonly root: string; readonly text: string } | undefined;
+  /** A command's action on `root`'s graph until its view's page is ready for it. */
+  private pending: { readonly viewId: string; readonly root: string; readonly run: (hosted: HostedView, session: GraphSession) => void } | undefined;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -92,12 +92,16 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
           postEmptyState(view.webview, shown);
         }
         hosted.loaded = true;
-        this.postPendingSearch(hosted);
       }
       if (message.type === 'search' && message.text.trim() !== '') {
         this.recordSearch(message.text);
       }
-      return this.forward(hosted.session, message);
+      const forwarded = this.forward(hosted.session, message);
+      // After the session took `ready`, which starts the history a reveal pages through.
+      if (message.type === 'ready') {
+        this.runPending(hosted);
+      }
+      return forwarded;
     });
     // Hidden without `retainContextWhenHidden`, the page is gone; shown again, it loads anew.
     view.onDidChangeVisibility(() => {
@@ -217,28 +221,40 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** Shows `root`'s graph with `text` in the search box, run in Filter mode as if typed. */
-  async showSearch(root: string, text: string): Promise<void> {
+  showSearch(root: string, text: string): Promise<void> {
+    return this.showGraph(root, (hosted) => {
+      const message: ShowSearchMessage = { type: 'showSearch', text };
+      void hosted.view.webview.postMessage(message);
+    });
+  }
+
+  /** Shows `root`'s graph scrolled to the commit, its file `path` marked. */
+  revealCommit(root: string, hash: string, path: string): Promise<void> {
+    return this.showGraph(root, (_, session) => void this.logFailure(session.revealCommit(hash, path)));
+  }
+
+  /** Shows `root`'s graph and runs `run` on it once its page is ready. */
+  private async showGraph(root: string, run: (hosted: HostedView, session: GraphSession) => void): Promise<void> {
     this.repositories.switchTo(root);
     const [scmView, activityBarView] = GraphViewProvider.viewIds;
     const viewId = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('location') === 'activityBar' ? activityBarView : scmView;
-    this.pendingSearch = { viewId, root, text };
+    this.pending = { viewId, root, run };
     await vscode.commands.executeCommand(`${viewId}.focus`);
     const hosted = [...this.views].find(({ view }) => view.viewType === viewId);
     if (hosted !== undefined) {
-      this.postPendingSearch(hosted);
+      this.runPending(hosted);
     }
   }
 
-  /** A page showing another repository by then drops the search: it was for the file's repository. */
-  private postPendingSearch(hosted: HostedView): void {
-    const pending = this.pendingSearch;
+  /** A page showing another repository by then drops the action: it was for the file's repository. */
+  private runPending(hosted: HostedView): void {
+    const pending = this.pending;
     if (pending === undefined || !hosted.loaded || hosted.view.viewType !== pending.viewId) {
       return;
     }
-    this.pendingSearch = undefined;
+    this.pending = undefined;
     if (hosted.session?.repositoryRoot === pending.root) {
-      const message: ShowSearchMessage = { type: 'showSearch', text: pending.text };
-      void hosted.view.webview.postMessage(message);
+      pending.run(hosted, hosted.session);
     }
   }
 

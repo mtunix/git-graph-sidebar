@@ -14,6 +14,7 @@ import {
   type HostMessage,
   type JumpToMatchMessage,
   type RefFilter,
+  type RevealCommitMessage,
   type ReviewFileMessage,
   type SearchError,
   type SearchMessage,
@@ -123,6 +124,8 @@ export class GraphSession {
   private shownChanges: ShownChanges;
   private searchAbort = new AbortController();
   private searchRun: SearchRun | undefined;
+  /** Numbers reveals; only the latest one reveals. */
+  private latestReveal = 0;
   // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
@@ -186,6 +189,16 @@ export class GraphSession {
       this.reviewFile = { type: 'reviewFile', file };
     }
     this.host.post(this.reviewFile);
+  }
+
+  /** Reveals the commit with its file `path` marked; a commit the ref filter does not draw shows as a hash search of all
+   * branches. */
+  revealCommit(hash: string, path: string): Promise<void> {
+    return this.untilDisposed(
+      this.showInGraph({ type: 'revealCommit', hash, path }, () => {
+        this.host.post({ type: 'showSearch', text: `hash:${hash}`, allBranches: true });
+      }),
+    );
   }
 
   /** Kills running git processes; later results are dropped. */
@@ -299,7 +312,7 @@ export class GraphSession {
         await this.jumpToMatch(request);
         return;
       case 'showInGraph':
-        await this.showInGraph(request.hash);
+        await this.showInGraph({ type: 'revealCommit', hash: request.hash });
         return;
     }
   }
@@ -539,8 +552,11 @@ export class GraphSession {
     }
   }
 
-  /** Loads pages until the commit is loaded; resolves silently when the graph does not draw it. */
-  private async showInGraph(hash: string): Promise<void> {
+  /** Loads pages until the commit is loaded, then posts `reveal`; `notDrawn` runs when the graph does not draw it.
+   * Resolves silently once a newer reveal or history replaces it. */
+  private async showInGraph(reveal: RevealCommitMessage, notDrawn?: () => void): Promise<void> {
+    const id = ++this.latestReveal;
+    const { hash } = reveal;
     const history = this.history;
     // `readPage` posts a failed graph.
     const graph = await history?.graph.catch(() => undefined);
@@ -549,11 +565,14 @@ export class GraphSession {
     }
     const { gitPath, repositoryRoot } = this.options;
     if (await reachesBeyond(gitPath, repositoryRoot, [hash], revisionsOf(graph.drawn), history.signal)) {
+      if (id === this.latestReveal) {
+        notDrawn?.();
+      }
       return;
     }
-    while (!history.signal.aborted) {
+    while (!history.signal.aborted && id === this.latestReveal) {
       if (history.positions.has(hash)) {
-        this.host.post({ type: 'revealCommit', hash });
+        this.host.post(reveal);
         return;
       }
       if (history.ended) {

@@ -658,6 +658,56 @@ async function openFileHistoryFiltersToTheFile(repo: FixtureRepo): Promise<void>
   }
 }
 
+// The real editor context menu; an unsaved line above the cursor shifts it.
+async function revealLineShowsItsCommit(repo: FixtureRepo): Promise<void> {
+  const commitRow = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'blamed')?.parentElement";
+  try {
+    await repo.commit('before blamed', { files: { 'reveal.txt': TEN_LINES } });
+    await repo.commit('blamed', { files: { 'reveal.txt': TEN_LINES.replace('l3', 'L3') } });
+    await repo.commit('after blamed', { files: { 'other.txt': 'o\n' } });
+    const editor = await vscode.window.showTextDocument(vscode.Uri.file(join(repo.path, 'reveal.txt')));
+    await editor.edit((edit) => {
+      edit.insert(new vscode.Position(0, 0), 'unsaved\n');
+    });
+    editor.selection = new vscode.Selection(3, 0, 3, 0);
+
+    await vscode.commands.executeCommand('editor.action.showContextMenu');
+    await clickMenuItem('Reveal Line in Git Graph');
+
+    await viewReaches(
+      `${commitRow}?.getAttribute('aria-expanded') === 'true' && view.querySelector('.row.current .name')?.textContent === 'reveal.txt'`,
+      "line's commit not expanded with its file marked",
+    );
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  }
+}
+
+// The command as the menu runs it; the ref filter, set as the picker sets it, draws a branch without the line's commit.
+async function revealLineOfAnUndrawnCommitSearchesAllBranches(repo: FixtureRepo): Promise<void> {
+  const box = "view.querySelector('.search-field input')";
+  const filterToggle = `view.querySelector('.search-toggle[title="Filter"]')`;
+  try {
+    const base = await repo.commit('undrawn base', { files: { 'undrawn.txt': TEN_LINES } });
+    await repo.branch('drawn', base);
+    const blamed = await repo.commit('undrawn blamed', { files: { 'undrawn.txt': TEN_LINES.replace('l2', 'L2') } });
+    await graphExtension().exports.handleMessage({ type: 'setRefFilter', filter: ['refs/heads/drawn'] });
+    const editor = await vscode.window.showTextDocument(vscode.Uri.file(join(repo.path, 'undrawn.txt')));
+    editor.selection = new vscode.Selection(1, 0, 1, 0);
+
+    await vscode.commands.executeCommand('gitGraphSidebar.revealLine');
+
+    await viewReaches(
+      `${box}.value === 'hash:${blamed}' && ${filterToggle}.getAttribute('aria-pressed') === 'true' && ${subjectListed('undrawn blamed')}`,
+      'undrawn commit not found by a hash search of all branches',
+    );
+  } finally {
+    await evaluateInView(`(${box}.value = '', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+    await graphExtension().exports.handleMessage({ type: 'setRefFilter', filter: 'auto' });
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+}
+
 // A hidden commit fails the reload's git log after the commits above it.
 async function aFailedReloadKeepsTheRowsUntilRetry(repo: FixtureRepo): Promise<void> {
   const hidden = await repo.commit('hidden');
@@ -816,6 +866,8 @@ export async function run(): Promise<void> {
     await aMergeRowComparesWithTheChosenParent(viewRepo);
     await thePickerSwitchesTheRepository();
     await openFileHistoryFiltersToTheFile(viewRepo);
+    await revealLineShowsItsCommit(viewRepo);
+    await revealLineOfAnUndrawnCommitSearchesAllBranches(viewRepo);
   } finally {
     await viewRepo.dispose();
   }
