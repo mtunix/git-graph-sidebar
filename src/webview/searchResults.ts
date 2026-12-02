@@ -28,11 +28,14 @@ export function layOutSearchResults(results: SearchResults, message: SearchGraph
 /** The line under the search box; `formatCount` localises the match count. */
 export function describeSearchResults(
   { rows, done, error }: SearchResults,
-  text: Pick<WebviewStrings, 'searching' | 'noResults' | 'oneResult' | 'results' | 'repeatedSearchPrefix'>,
+  text: Pick<WebviewStrings, 'searching' | 'noResults' | 'oneResult' | 'results' | 'repeatedSearchPrefix' | 'regexTooSlow'>,
   formatCount: (count: number) => string,
 ): string {
   if (error !== undefined) {
-    return 'message' in error ? error.message : fillPlaceholders(text.repeatedSearchPrefix, [`${error.repeatedPrefix}:`]);
+    if ('message' in error) {
+      return error.message;
+    }
+    return 'repeatedPrefix' in error ? fillPlaceholders(text.repeatedSearchPrefix, [`${error.repeatedPrefix}:`]) : text.regexTooSlow;
   }
   if (rows.length === 0) {
     return done ? text.noResults : text.searching;

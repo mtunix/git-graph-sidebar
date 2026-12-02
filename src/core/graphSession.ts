@@ -26,6 +26,7 @@ import { parseDecorations } from './decorations';
 import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
 import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, type LaneLayoutOptions, type LaneLayoutViewModel } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { RegexTimeoutError } from './regexMatcher';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type Comparison, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
@@ -647,6 +648,10 @@ export class GraphSession {
       }
     } catch (error) {
       if (signal.aborted) {
+        return;
+      }
+      if (error instanceof RegexTimeoutError) {
+        this.postSearchError(id, { regexTooSlow: true }, canSearchAllBranches);
         return;
       }
       this.postSearchError(id, { message: error instanceof Error ? error.message : String(error) }, canSearchAllBranches);
