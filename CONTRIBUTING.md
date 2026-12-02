@@ -44,15 +44,10 @@ repos with fixed authors and dates.
 
 ## Releasing
 
-Bump `version` in `package.json`, merge, push the tag `v<version>`. `.github/workflows/release.yml` reruns CI, fails
-unless the tag matches `version`, then publishes CI's `.vsix` to both stores. One store failed → rerun the failed jobs.
-
-Repository secrets (Settings → Secrets and variables → Actions):
-
-| Secret     | Store                                   | Token                                                                                                                  |
-| ---------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `VSCE_PAT` | VS Code Marketplace, publisher `mtunix` | Azure DevOps PAT, organisation "All accessible organizations", scope Marketplace → Manage                              |
-| `OVSX_PAT` | Open VSX, namespace `mtunix`            | open-vsx.org access token (needs the Eclipse publisher agreement); once: `npx ovsx create-namespace mtunix -p <token>` |
+Bump `version` in `package.json` on `dev` and push. CI's run for that commit uploads the `.vsix` as the `vsix` artifact
+(`gh run download <run-id> -n vsix`; GitHub keeps it 90 days, Actions → CI → Run workflow builds one for any ref).
+Upload it by hand to the VS Code Marketplace (publisher `mtunix`) and Open VSX (namespace `mtunix`), fast-forward
+`master`, tag `v<version>` and attach the `.vsix` to its GitHub release.
 
 ## Vendored code
 
