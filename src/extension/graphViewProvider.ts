@@ -24,6 +24,7 @@ import {
 } from '../protocol';
 import { logError } from './log';
 import { openDiff } from './openDiff';
+import { PendingAction } from './pendingAction';
 import { pickRefFilter } from './refFilterPicker';
 import type { Repositories } from './repositories';
 import type { ReviewController } from './reviewController';
@@ -46,8 +47,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
   static readonly viewIds = ['gitGraphSidebar.graph', 'gitGraphSidebar.activityBarGraph'] as const;
   /** In resolution order; the last one is live. */
   private readonly views = new Set<HostedView>();
-  /** A command's action on `root`'s graph until its view's page is ready for it. */
-  private pending: { readonly viewId: string; readonly root: string; readonly run: (hosted: HostedView, session: GraphSession) => void } | undefined;
+  /** A command's action on `root`'s graph. */
+  private readonly pending = new PendingAction<{ readonly root: string; readonly run: (hosted: HostedView, session: GraphSession) => void }>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -107,6 +108,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     view.onDidChangeVisibility(() => {
       if (!view.visible) {
         hosted.loaded = false;
+        this.pending.drop(view.viewType);
       }
     });
     const positionListener = this.review.onDidChangePosition((position) => {
@@ -238,8 +240,13 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     this.repositories.switchTo(root);
     const [scmView, activityBarView] = GraphViewProvider.viewIds;
     const viewId = vscode.workspace.getConfiguration('gitGraphSidebar').get<unknown>('location') === 'activityBar' ? activityBarView : scmView;
-    this.pending = { viewId, root, run };
-    await vscode.commands.executeCommand(`${viewId}.focus`);
+    const release = this.pending.hold(viewId, { root, run });
+    try {
+      await vscode.commands.executeCommand(`${viewId}.focus`);
+    } catch (error) {
+      release();
+      throw error;
+    }
     const hosted = [...this.views].find(({ view }) => view.viewType === viewId);
     if (hosted !== undefined) {
       this.runPending(hosted);
@@ -248,12 +255,8 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
 
   /** A page showing another repository by then drops the action: it was for the file's repository. */
   private runPending(hosted: HostedView): void {
-    const pending = this.pending;
-    if (pending === undefined || !hosted.loaded || hosted.view.viewType !== pending.viewId) {
-      return;
-    }
-    this.pending = undefined;
-    if (hosted.session?.repositoryRoot === pending.root) {
+    const pending = hosted.loaded ? this.pending.take(hosted.view.viewType) : undefined;
+    if (pending !== undefined && hosted.session?.repositoryRoot === pending.root) {
       pending.run(hosted, hosted.session);
     }
   }
