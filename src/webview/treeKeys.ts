@@ -1,4 +1,5 @@
-import { rowLevel, type ListedCommit, type ViewRow } from './rows';
+import { filesOwner, type FilesOwner } from '../protocol';
+import { expandable, ownerKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
 
 export interface KeyInput {
   readonly key: string;
@@ -16,9 +17,10 @@ export function hasModifier({ shiftKey, ctrlKey, altKey, metaKey }: Omit<KeyInpu
 /** What a key press on the tree does; indices are into the flat row list. */
 export type TreeAction =
   | { readonly kind: 'focus'; readonly index: number }
-  | { readonly kind: 'toggle'; readonly hash: string }
-  | { readonly kind: 'open'; readonly hash: string; readonly path: string; readonly preview: boolean }
-  | { readonly kind: 'review'; readonly hash: string; readonly path?: string };
+  /** `key`: the `ownerKey` of a commit or changes row. */
+  | { readonly kind: 'toggle'; readonly key: string }
+  | { readonly kind: 'open'; readonly owner: FilesOwner; readonly path: string; readonly preview: boolean }
+  | { readonly kind: 'review'; readonly owner: FilesOwner; readonly path?: string };
 
 /** VS Code's tree keys for the row at `focused` (-1: none); modified keys are left to VS Code's keybindings. */
 export function treeKeyAction(
@@ -32,6 +34,8 @@ export function treeKeyAction(
   }
   const { key } = input;
   const row = rows[focused];
+  const owner = expandable(row);
+  const ownerExpanded = owner !== undefined && expanded.has(ownerKey(owner));
   switch (key) {
     case 'ArrowDown':
       return focused < rows.length - 1 ? { kind: 'focus', index: focused + 1 } : undefined;
@@ -41,10 +45,10 @@ export function treeKeyAction(
       if (row === undefined) {
         return undefined;
       }
-      if (row.kind === 'commit' && !expanded.has(row.commit.hash)) {
-        return { kind: 'toggle', hash: row.commit.hash };
+      if (owner !== undefined && !ownerExpanded) {
+        return { kind: 'toggle', key: ownerKey(owner) };
       }
-      // An expanded commit's files may still be loading; folders are always expanded.
+      // An expanded row's files may still be loading; folders are always expanded.
       const child = rows[focused + 1];
       return child !== undefined && rowLevel(child) > rowLevel(row) ? { kind: 'focus', index: focused + 1 } : undefined;
     }
@@ -59,18 +63,18 @@ export function treeKeyAction(
         }
         return undefined;
       }
-      return row?.kind === 'commit' && expanded.has(row.commit.hash) ? { kind: 'toggle', hash: row.commit.hash } : undefined;
+      return owner !== undefined && ownerExpanded ? { kind: 'toggle', key: ownerKey(owner) } : undefined;
     case 'Enter':
     case ' ':
-      if (row?.kind === 'commit') {
-        return { kind: 'toggle', hash: row.commit.hash };
+      if (owner !== undefined) {
+        return { kind: 'toggle', key: ownerKey(owner) };
       }
-      return row?.kind === 'file' ? { kind: 'open', hash: row.commit.hash, path: row.file.path, preview: key === ' ' } : undefined;
+      return row?.kind === 'file' ? { kind: 'open', owner: filesOwner(row.owner), path: row.file.path, preview: key === ' ' } : undefined;
     case 'F7':
-      if (row?.kind === 'commit') {
-        return { kind: 'review', hash: row.commit.hash };
+      if (owner !== undefined) {
+        return { kind: 'review', owner: filesOwner(owner) };
       }
-      return row?.kind === 'file' ? { kind: 'review', hash: row.commit.hash, path: row.file.path } : undefined;
+      return row?.kind === 'file' ? { kind: 'review', owner: filesOwner(row.owner), path: row.file.path } : undefined;
     default:
       return undefined;
   }

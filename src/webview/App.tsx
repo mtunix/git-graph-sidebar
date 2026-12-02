@@ -1,6 +1,7 @@
 import type { CSSProperties, HTMLAttributes, JSX, LiHTMLAttributes } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  filesOwner,
   isHostMessage,
   PROTOCOL_VERSION,
   type BadgeMode,
@@ -10,6 +11,7 @@ import {
   type EmptyState,
   type FileChange,
   type FileLayout,
+  type FilesOwner,
   type GitErrorMessage,
   type HistoryRow,
   type ReviewFileMessage,
@@ -21,7 +23,7 @@ import { Graph, LanePlaceholder, SWIMLANE_HEIGHT } from './Graph';
 import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
 import { changesTitle, rowLabel } from './rowLabel';
-import { flattenResults, flattenRows, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
+import { flattenResults, flattenRows, ownerKey, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
 import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
@@ -100,6 +102,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
             setHistoryVersion((version) => version + 1);
           }
           rowsArrived.current = true;
+          // A range moves with its refs: expanded changes rows ask again.
+          requested.current.delete('incoming');
+          requested.current.delete('outgoing');
           setCommits(message.rows);
           setHistoryEnded(false);
           setEmptyState(undefined);
@@ -118,7 +123,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           setGitError(message.error);
           break;
         case 'commitFiles':
-          setFiles((current) => new Map(current).set(message.hash, message.files));
+          setFiles((current) => new Map(current).set(ownerKey(message), message.files));
           break;
         case 'commitDetails':
           setDetails((current) => new Map(current).set(message.hash, message.details));
@@ -191,12 +196,13 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     };
   }, [vscode, searched, searching, historyVersion, graphRequests]);
 
-  // Only listed commits ask for files, so restored hashes that left the history cost nothing.
+  // Only listed rows ask for files, so restored hashes that left the history cost nothing.
   useEffect(() => {
     for (const row of [...(commits ?? []), ...results.rows]) {
-      if ('hash' in row && expanded.has(row.hash) && !requested.current.has(row.hash)) {
-        requested.current.add(row.hash);
-        vscode.postMessage({ type: 'expandCommit', hash: row.hash });
+      const key = ownerKey(row);
+      if (expanded.has(key) && !requested.current.has(key)) {
+        requested.current.add(key);
+        vscode.postMessage({ type: 'expandCommit', ...filesOwner(row) });
       }
     }
   }, [vscode, commits, results.rows, expanded]);
@@ -210,29 +216,30 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   }, [vscode, hovered, details]);
   const hoveredDetails = hovered === undefined ? undefined : details.get(hovered);
 
-  const toggle = (hash: string): void => {
+  /** `key`: the `ownerKey` of a commit or changes row. */
+  const toggle = (key: string): void => {
     const next = new Set(expanded);
-    if (!next.delete(hash)) {
-      next.add(hash);
+    if (!next.delete(key)) {
+      next.add(key);
     }
     setExpanded(next);
     saveState({ expanded: [...next] });
   };
 
-  const openDiff = (hash: string, path: string, preview: boolean): void => {
-    vscode.postMessage({ type: 'openDiff', hash, path, preview });
+  const openDiff = (owner: FilesOwner, path: string, preview: boolean): void => {
+    vscode.postMessage({ type: 'openDiff', ...owner, path, preview });
   };
 
-  const startReview = (hash: string, path?: string): void => {
+  const startReview = (owner: FilesOwner, path?: string): void => {
     if (path !== undefined) {
-      vscode.postMessage({ type: 'startReview', hash, path });
+      vscode.postMessage({ type: 'startReview', ...owner, path });
       return;
     }
-    // The review's file is marked in the commit's file list.
-    if (!expanded.has(hash)) {
-      toggle(hash);
+    // The review's file is marked in the file list.
+    if (!expanded.has(ownerKey(owner))) {
+      toggle(ownerKey(owner));
     }
-    vscode.postMessage({ type: 'startReview', hash });
+    vscode.postMessage({ type: 'startReview', ...owner });
   };
 
   const changeSearch = (input: SearchInput): void => {
@@ -339,13 +346,13 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         break;
       }
       case 'toggle':
-        toggle(action.hash);
+        toggle(action.key);
         break;
       case 'open':
-        openDiff(action.hash, action.path, action.preview);
+        openDiff(action.owner, action.path, action.preview);
         break;
       case 'review':
-        startReview(action.hash, action.path);
+        startReview(action.owner, action.path);
         break;
     }
   };
@@ -404,10 +411,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       },
     };
     return row.kind === 'changes' ? (
-      <ChangesItem item={item} row={row.changes} />
+      <ChangesItem
+        item={item}
+        row={row.changes}
+        expanded={expanded.has(row.changes.direction)}
+        onToggle={() => {
+          toggle(row.changes.direction);
+        }}
+      />
     ) : row.kind === 'folder' ? (
       <TreeItem item={item} class="row folder" expanded title={row.path}>
-        <FileLanes commit={row.commit} />
+        <FileLanes owner={row.owner} />
         <span class="name" style={indent(row.depth)}>
           {row.name}
         </span>
@@ -451,12 +465,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     ) : (
       <FileRow
         item={item}
-        commit={row.commit}
+        owner={row.owner}
         file={row.file}
         depth={row.depth}
-        current={reviewFile?.hash === row.commit.hash && reviewFile.path === row.file.path}
+        current={reviewFile !== undefined && ownerKey(reviewFile) === ownerKey(row.owner) && reviewFile.path === row.file.path}
         onOpen={(preview) => {
-          openDiff(row.commit.hash, row.file.path, preview);
+          openDiff(filesOwner(row.owner), row.file.path, preview);
         }}
       />
     );
@@ -610,9 +624,26 @@ function TreeItem({
   );
 }
 
-function ChangesItem({ item, row }: { readonly item: TreeItemProps; readonly row: ChangesRow }): JSX.Element {
+function ChangesItem({
+  item,
+  row,
+  expanded,
+  onToggle,
+}: {
+  readonly item: TreeItemProps;
+  readonly row: ChangesRow;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}): JSX.Element {
   return (
-    <TreeItem item={item} class="row">
+    <TreeItem
+      item={item}
+      class={expanded ? 'row changes expanded' : 'row changes'}
+      expanded={expanded}
+      // No menu, as on the built-in graph's changes rows; VS Code's Cut, Copy and Paste would act on no text.
+      data-vscode-context={JSON.stringify({ preventDefaultContextMenuItems: true })}
+      onClick={onToggle}
+    >
       <Graph graph={row.graph} />
       <span class="subject">
         {changesTitle(row, strings)}
@@ -624,14 +655,14 @@ function ChangesItem({ item, row }: { readonly item: TreeItemProps; readonly row
 
 function FileRow({
   item,
-  commit,
+  owner,
   file,
   depth,
   current,
   onOpen,
 }: {
   readonly item: TreeItemProps;
-  readonly commit: ListedCommit;
+  readonly owner: ListedCommit | ChangesRow;
   readonly file: FileChange;
   /** Tree layout only. */
   readonly depth: number | undefined;
@@ -645,7 +676,7 @@ function FileRow({
       item={item}
       class={current ? 'row file current' : 'row file'}
       aria-current={current}
-      data-vscode-context={menuContext({ webviewSection: 'file', hash: commit.hash, path: file.path })}
+      data-vscode-context={menuContext({ webviewSection: 'file', ...filesOwner(owner), path: file.path })}
       title={file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}
       onClick={() => {
         onOpen(true);
@@ -654,7 +685,7 @@ function FileRow({
         onOpen(false);
       }}
     >
-      <FileLanes commit={commit} />
+      <FileLanes owner={owner} />
       <span class="name" style={indent(depth ?? 0)}>
         {file.path.slice(slash + 1)}
       </span>
@@ -665,13 +696,13 @@ function FileRow({
   );
 }
 
-/** The commit's node lane continues to its first parent; the built-in graph draws it thick under an expanded commit. A search
- * result without lanes indents its files by one. */
-function FileLanes({ commit }: { readonly commit: ListedCommit }): JSX.Element {
-  if (!('graph' in commit)) {
+/** The row's node lane continues below it; the built-in graph draws it thick under an expanded row. A search result without
+ * lanes indents its files by one. */
+function FileLanes({ owner }: { readonly owner: ListedCommit | ChangesRow }): JSX.Element {
+  if (!('graph' in owner)) {
     return <LanePlaceholder lanes={[]} />;
   }
-  const { graph } = commit;
+  const { graph } = owner;
   return (
     <LanePlaceholder
       lanes={graph.outputLanes}

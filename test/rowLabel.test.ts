@@ -24,7 +24,7 @@ const strings = {
   renamedFrom: 'Renamed from {0}',
 };
 const date = (ms: number): string => `${String(ms)} ms`;
-const file = (change: FileChange): ViewRow => ({ kind: 'file', commit, file: change, position: 1, setSize: 1 });
+const file = (change: FileChange): ViewRow => ({ kind: 'file', owner: commit, file: change, position: 1, setSize: 1 });
 
 describe('rowLabel', () => {
   it.each<[string, ViewRow<ListedCommit>, string]>([
@@ -35,7 +35,7 @@ describe('rowLabel', () => {
     ['an added file', file({ status: 'A', path: 'src/a.ts' }), 'src/a.ts, Added'],
     ['a modified file', file({ status: 'M', path: 'src/a.ts' }), 'src/a.ts, Modified'],
     ['a deleted file', file({ status: 'D', path: 'src/a.ts' }), 'src/a.ts, Deleted'],
-    ['a folder by its path', { kind: 'folder', commit, path: 'src/core', name: 'core', depth: 1, position: 1, setSize: 1 }, 'src/core'],
+    ['a folder by its path', { kind: 'folder', owner: commit, path: 'src/core', name: 'core', depth: 1, position: 1, setSize: 1 }, 'src/core'],
     ['a renamed file with its old path', file({ status: 'R', path: 'src/b.ts', oldPath: 'src/a.ts' }), 'src/b.ts, Renamed from src/a.ts'],
   ])('names %s', (_, row, expected) => {
     expect(rowLabel(row, strings, date)).toBe(expected);

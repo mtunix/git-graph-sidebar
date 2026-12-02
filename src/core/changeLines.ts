@@ -1,21 +1,21 @@
 import type { FileChange } from '../protocol';
 import { runGit } from './git';
+import type { Comparison } from './revision';
 
-/** First line (1-based, modified side) of each change `hash` makes to `file` against `parent`; an added or deleted
+/** First line (1-based, modified side) of each change `commit` makes to `file` against `base`; an added or deleted
  * file (every file of a root commit) is one change. */
 export async function readChangeLines(
   gitPath: string,
   cwd: string,
-  hash: string,
-  parent: string | undefined,
+  { commit, base }: Comparison,
   file: FileChange,
   signal: AbortSignal,
 ): Promise<number[]> {
-  if (file.status === 'A' || file.status === 'D' || parent === undefined) {
+  if (file.status === 'A' || file.status === 'D' || base === undefined) {
     return [1];
   }
   const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
-  const patch = await runGit(gitPath, cwd, 'diff-tree', ['-p', '--unified=0', '-M', parent, hash, '--', ...paths], signal);
+  const patch = await runGit(gitPath, cwd, 'diff-tree', ['-p', '--unified=0', '-M', base, commit, '--', ...paths], signal);
   const lines: number[] = [];
   for (const [, start, count] of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
     // A deletion (count 0) sits after line `start`; the diff editor shows it above the next line.

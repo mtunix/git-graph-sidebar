@@ -1,4 +1,4 @@
-import type { ChangesRow, CommitRow, FileChange, FileLayout, HistoryRow, SearchResultRow } from '../protocol';
+import type { ChangesRow, CommitRow, FileChange, FileLayout, FilesOwner, HistoryRow, SearchResultRow } from '../protocol';
 import { fileTree, type FileTreeEntry } from './fileTree';
 
 /** A commit of the graph, or a Filter-mode search result, which has no lanes until the search's graph arrives. */
@@ -13,13 +13,23 @@ interface ChildPosition extends TreePosition {
   readonly setSize: number;
 }
 
-/** One rendered row; file rows are ordinary rows so the list stays flat. */
+/** One rendered row; file rows are ordinary rows so the list stays flat. `owner`: the commit or changes row listing the file. */
 export type ViewRow<C extends ListedCommit = CommitRow> =
   | ({ readonly kind: 'commit'; readonly commit: C } & TreePosition)
   | ({ readonly kind: 'changes'; readonly changes: ChangesRow } & TreePosition)
   /** `depth`: tree layout only. */
-  | ({ readonly kind: 'file'; readonly commit: C; readonly file: FileChange; readonly depth?: number } & ChildPosition)
-  | (Extract<FileTreeEntry, { kind: 'folder' }> & { readonly commit: C } & ChildPosition);
+  | ({ readonly kind: 'file'; readonly owner: C | ChangesRow; readonly file: FileChange; readonly depth?: number } & ChildPosition)
+  | (Extract<FileTreeEntry, { kind: 'folder' }> & { readonly owner: C | ChangesRow } & ChildPosition);
+
+/** Keys the expanded rows and their files: a commit's hash or a changes row's direction. */
+export function ownerKey(owner: FilesOwner): string {
+  return 'hash' in owner ? owner.hash : owner.direction;
+}
+
+/** The commit or changes row a row expands to its files; file and folder rows expand to nothing. */
+export function expandable<C extends ListedCommit>(row: ViewRow<C> | undefined): C | ChangesRow | undefined {
+  return row?.kind === 'commit' ? row.commit : row?.kind === 'changes' ? row.changes : undefined;
+}
 
 /** Unique among the rows of one list. */
 export function rowKey(row: ViewRow<ListedCommit>): string {
@@ -29,9 +39,9 @@ export function rowKey(row: ViewRow<ListedCommit>): string {
     case 'changes':
       return row.changes.direction;
     case 'file':
-      return `${row.commit.hash}:${row.file.path}`;
+      return `${ownerKey(row.owner)}:${row.file.path}`;
     case 'folder':
-      return `${row.commit.hash}:${row.path}/`;
+      return `${ownerKey(row.owner)}:${row.path}/`;
   }
 }
 
@@ -47,9 +57,10 @@ export function flattenRows(
   layout: FileLayout,
   compactFolders: boolean,
 ): ViewRow[] {
-  return rows.flatMap((row, index): ViewRow[] =>
-    'direction' in row ? [{ kind: 'changes', changes: row, position: index + 1 }] : withFiles(row, index + 1, expanded, files, layout, compactFolders),
-  );
+  return rows.flatMap((row, index): ViewRow[] => [
+    'direction' in row ? { kind: 'changes', changes: row, position: index + 1 } : { kind: 'commit', commit: row, position: index + 1 },
+    ...filesOf(row, expanded, files, layout, compactFolders),
+  ]);
 }
 
 export function flattenResults(
@@ -59,24 +70,25 @@ export function flattenResults(
   layout: FileLayout,
   compactFolders: boolean,
 ): ViewRow<ListedCommit>[] {
-  return results.flatMap((result, index) => withFiles(result, index + 1, expanded, files, layout, compactFolders));
+  return results.flatMap((result, index): ViewRow<ListedCommit>[] => [
+    { kind: 'commit', commit: result, position: index + 1 },
+    ...filesOf(result, expanded, files, layout, compactFolders),
+  ]);
 }
 
-/** The commit's row, and its files' when it is expanded. */
-function withFiles<C extends ListedCommit>(
-  commit: C,
-  position: number,
+/** The rows of `owner`'s files when it is expanded. */
+function filesOf<C extends ListedCommit>(
+  owner: C | ChangesRow,
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,
   compactFolders: boolean,
 ): ViewRow<C>[] {
-  const changes = (expanded.has(commit.hash) ? files.get(commit.hash) : undefined) ?? [];
-  const fileRows =
-    layout === 'tree'
-      ? withSiblingPositions(fileTree(changes, compactFolders)).map((entry): ViewRow<C> => ({ ...entry, commit }))
-      : changes.map((file, i): ViewRow<C> => ({ kind: 'file', commit, file, position: i + 1, setSize: changes.length }));
-  return [{ kind: 'commit', commit, position }, ...fileRows];
+  const key = ownerKey(owner);
+  const changes = (expanded.has(key) ? files.get(key) : undefined) ?? [];
+  return layout === 'tree'
+    ? withSiblingPositions(fileTree(changes, compactFolders)).map((entry): ViewRow<C> => ({ ...entry, owner }))
+    : changes.map((file, i): ViewRow<C> => ({ kind: 'file', owner, file, position: i + 1, setSize: changes.length }));
 }
 
 /** Numbers rows listed depth-first among their siblings. */

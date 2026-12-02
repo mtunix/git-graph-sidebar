@@ -4,10 +4,12 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   GraphColor,
   parseWebviewMessage,
+  type ChangesDirection,
   type CommitDetails,
   type CommitRef,
   type CommitRow,
   type FileChange,
+  type FilesOwner,
   type HistoryRow,
   type HostMessage,
   type JumpToMatchMessage,
@@ -19,13 +21,13 @@ import {
   type WebviewMessage,
 } from '../protocol';
 import { readCommitDetails } from './commitDetails';
-import { readCommitFiles, type CommitFiles } from './commitFiles';
+import { readCommitFiles, readComparedFiles, type ComparedFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
 import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, type LaneLayoutOptions, type LaneLayoutViewModel } from './laneLayout';
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
-import { toDiffRequest, type DiffRequest, type RevisionFile } from './revision';
+import { toDiffRequest, type Comparison, type DiffRequest, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { readMatchGraph, searchHistory, type HistoryWalk } from './search';
 import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
@@ -87,6 +89,8 @@ interface HistoryGraph {
   /** Absent when no ref is drawn. */
   log: GitFieldStream | undefined;
   readonly layout: LaneLayout;
+  /** Of the current branch and its upstream; read only when the graph draws either. */
+  readonly mergeBase: string | undefined;
   /** Absent when the linked remote's host is unknown. */
   readonly commitUrl: CommitUrl | undefined;
 }
@@ -118,8 +122,8 @@ export class GraphSession {
   private shownChanges: ShownChanges;
   private searchAbort = new AbortController();
   private searchRun: SearchRun | undefined;
-  // Commits are immutable, so a commit's file list never goes stale.
-  private readonly commitFiles = new Map<string, Promise<CommitFiles>>();
+  // By hash, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
+  private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
   /** As last posted since the view's `ready`. */
   private commitLinks = false;
@@ -173,10 +177,12 @@ export class GraphSession {
 
   /** Where the review is, in whichever repository; the view marks the file when the review is in this one. */
   showReviewPosition(position: ReviewPosition | undefined): void {
-    this.reviewFile =
-      position?.repositoryRoot === this.options.repositoryRoot
-        ? { type: 'reviewFile', file: { hash: position.commit, path: position.path } }
-        : { type: 'reviewFile' };
+    if (position?.repositoryRoot !== this.options.repositoryRoot) {
+      this.reviewFile = { type: 'reviewFile' };
+    } else {
+      const { commit, direction, path } = position;
+      this.reviewFile = { type: 'reviewFile', file: direction === undefined ? { hash: commit, path } : { direction, path } };
+    }
     this.host.post(this.reviewFile);
   }
 
@@ -221,8 +227,13 @@ export class GraphSession {
         await this.loadNextPage();
         return;
       case 'expandCommit': {
-        const { files } = await this.filesOf(request.hash);
-        this.host.post({ type: 'commitFiles', hash: request.hash, files });
+        const history = this.history;
+        const { files } = await this.filesOf(request);
+        // The view asks again for a range once the new history's rows arrive.
+        if ('direction' in request && history !== this.history) {
+          return;
+        }
+        this.host.post({ ...request, type: 'commitFiles', files });
         return;
       }
       case 'loadCommitDetails':
@@ -234,26 +245,24 @@ export class GraphSession {
       case 'copyMessage':
         await this.host.copy((await this.detailsOf(request.hash)).message);
         return;
-      case 'openDiff': {
-        const { hash, path, preview } = request;
-        await this.host.openDiff(toDiffRequest(this.options.repositoryRoot, hash, ...(await this.changeOf(hash, path)), preview));
+      case 'openDiff':
+        await this.host.openDiff(toDiffRequest(this.options.repositoryRoot, ...(await this.changeOf(request, request.path)), request.preview));
         return;
-      }
       case 'openFile': {
         if (request.at === 'workingTree') {
-          await this.showWorkingTreeFile(request.hash, request.path, false);
+          await this.showWorkingTreeFile(request, request.path, false);
           return;
         }
-        const { left, right } = toDiffRequest(this.options.repositoryRoot, request.hash, ...(await this.changeOf(request.hash, request.path)), true);
-        // A deleted file's commit side is empty; its parent side is the last version.
+        const { left, right } = toDiffRequest(this.options.repositoryRoot, ...(await this.changeOf(request, request.path)), true);
+        // A deleted file's commit side is empty; its base side is the last version.
         await this.host.showFile({ kind: 'revision', file: right.revision === undefined ? left : right });
         return;
       }
       case 'revealFile':
-        await this.showWorkingTreeFile(request.hash, request.path, true);
+        await this.showWorkingTreeFile(request, request.path, true);
         return;
       case 'copyPath':
-        await this.changeOf(request.hash, request.path);
+        await this.changeOf(request, request.path);
         await this.host.copy(request.path);
         return;
       case 'openCommitOnRemote': {
@@ -265,10 +274,10 @@ export class GraphSession {
         return;
       }
       case 'startReview': {
-        const { parent, files } = await this.filesOf(request.hash);
-        const effect = start(files.map((f) => f.path), request.path);
+        const comparison = await this.filesOf(request);
+        const effect = start(comparison.files.map((f) => f.path), request.path);
         if (effect.type === 'openFile') {
-          await this.host.startReview({ repositoryRoot: this.options.repositoryRoot, commit: request.hash, parent, files, index: effect.index });
+          await this.host.startReview({ repositoryRoot: this.options.repositoryRoot, ...comparison, index: effect.index });
         }
         return;
       }
@@ -293,37 +302,58 @@ export class GraphSession {
     }
   }
 
-  /** The first parent and the change of `path`; rejects a path the commit did not change, so no other file is reached. */
-  private async changeOf(hash: string, path: string): Promise<[parent: string | undefined, file: FileChange]> {
-    const { parent, files } = await this.filesOf(hash);
+  /** The comparison and its change of `path`; rejects a path it does not change, so no other file is reached. */
+  private async changeOf(owner: FilesOwner, path: string): Promise<[comparison: Comparison, file: FileChange]> {
+    const { files, ...comparison } = await this.filesOf(owner);
     const file = files.find((f) => f.path === path);
     if (file === undefined) {
-      throw new Error(`${path} is not changed by ${hash}`);
+      throw new Error(`${path} is not changed by ${'hash' in owner ? owner.hash : `the ${owner.direction} changes`}`);
     }
-    return [parent, file];
+    return [comparison, file];
   }
 
-  private async showWorkingTreeFile(hash: string, path: string, reveal: boolean): Promise<void> {
-    await this.changeOf(hash, path);
+  private async showWorkingTreeFile(owner: FilesOwner, path: string, reveal: boolean): Promise<void> {
+    await this.changeOf(owner, path);
     const absolute = join(this.options.repositoryRoot, path);
     await this.host.showFile((await isFile(absolute)) ? { kind: 'workingTree', path: absolute, reveal } : { kind: 'missing', path });
   }
 
   private async detailsOf(hash: string): Promise<CommitDetails> {
     const { gitPath, repositoryRoot } = this.options;
-    const { files } = await this.filesOf(hash);
+    const { files } = await this.filesOf({ hash });
     return readCommitDetails(gitPath, repositoryRoot, hash, files, this.lifetime.signal);
   }
 
-  private filesOf(hash: string): Promise<CommitFiles> {
-    let files = this.commitFiles.get(hash);
+  private async filesOf(owner: FilesOwner): Promise<ComparedFiles> {
+    const { gitPath, repositoryRoot } = this.options;
+    if ('hash' in owner) {
+      return this.cachedFiles(owner.hash, () => readCommitFiles(gitPath, repositoryRoot, owner.hash, this.lifetime.signal));
+    }
+    const range = await this.rangeOf(owner.direction);
+    return this.cachedFiles(`${owner.direction}:${range.base}..${range.commit}`, () =>
+      readComparedFiles(gitPath, repositoryRoot, range, this.lifetime.signal),
+    );
+  }
+
+  private cachedFiles(key: string, read: () => Promise<ComparedFiles>): Promise<ComparedFiles> {
+    let files = this.fileLists.get(key);
     if (files === undefined) {
-      const { gitPath, repositoryRoot } = this.options;
-      files = readCommitFiles(gitPath, repositoryRoot, hash, this.lifetime.signal);
-      files.catch(() => this.commitFiles.delete(hash));
-      this.commitFiles.set(hash, files);
+      files = read();
+      files.catch(() => this.fileLists.delete(key));
+      this.fileLists.set(key, files);
     }
     return files;
+  }
+
+  /** The range of the graph's changes row of `direction`: merge base to upstream, or to the current branch. */
+  private async rangeOf(direction: ChangesDirection): Promise<Comparison & { readonly base: string }> {
+    const graph = await this.history?.graph;
+    const tip = (direction === 'incoming' ? graph?.refs.upstream : graph?.refs.current)?.revision;
+    const base = graph?.mergeBase;
+    if (tip === undefined || base === undefined) {
+      throw new Error(`No ${direction} changes`);
+    }
+    return { commit: tip, base, direction };
   }
 
   /** Commit, checkout, fetch, pull and rebase all move a ref; built-in Git also reports changes that move none. */
@@ -418,14 +448,10 @@ export class GraphSession {
     const log = revisions.length === 0 ? undefined : this.openLog(revisions, signal, 0);
     const addIncomingChanges = shownChanges.incoming && draws(drawn, refs.upstream);
     const addOutgoingChanges = shownChanges.outgoing && draws(drawn, refs.current);
-    const layout = new LaneLayout({
-      ...layoutOptions(refs, drawn),
-      addIncomingChanges,
-      addOutgoingChanges,
-      mergeBase: addIncomingChanges || addOutgoingChanges ? await readMergeBase(gitPath, repositoryRoot, refs, signal) : undefined,
-    });
+    const mergeBase = addIncomingChanges || addOutgoingChanges ? await readMergeBase(gitPath, repositoryRoot, refs, signal) : undefined;
+    const layout = new LaneLayout({ ...layoutOptions(refs, drawn), addIncomingChanges, addOutgoingChanges, mergeBase });
     const remote = linkedRemote(refs);
-    return { refs, drawn, log, layout, commitUrl: remote === undefined ? undefined : commitUrlFor(remote.fetchUrl) };
+    return { refs, drawn, log, layout, mergeBase, commitUrl: remote === undefined ? undefined : commitUrlFor(remote.fetchUrl) };
   }
 
   /** The history of `revisions` from its `skip`th commit. */

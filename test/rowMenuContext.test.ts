@@ -12,6 +12,11 @@ describe('parseRowMenuCommand', () => {
       { webview, webviewSection: 'file', hash, path: 'dir/a.txt', preventDefaultContextMenuItems: true },
       { webview, row: { webviewSection: 'file', hash, path: 'dir/a.txt' } },
     ],
+    [
+      'a file row of a changes row',
+      { webview, webviewSection: 'file', direction: 'incoming', path: 'a.txt', preventDefaultContextMenuItems: true },
+      { webview, row: { webviewSection: 'file', direction: 'incoming', path: 'a.txt' } },
+    ],
   ])('reads %s', (_, context, expected) => {
     expect(parseRowMenuCommand(context)).toEqual(expected);
   });
@@ -21,6 +26,7 @@ describe('parseRowMenuCommand', () => {
     ['no view id', { webviewSection: 'commit', hash }],
     ['no hash', { webview, webviewSection: 'commit' }],
     ['a file row without a path', { webview, webviewSection: 'file', hash }],
+    ['a file row of an unknown direction', { webview, webviewSection: 'file', direction: 'sideways', path: 'a.txt' }],
     ['an unknown section', { webview, webviewSection: 'changes', hash }],
   ])('rejects %s', (_, context) => {
     expect(parseRowMenuCommand(context)).toBeUndefined();

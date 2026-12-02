@@ -1,4 +1,4 @@
-import { isObjectName, type FileChange } from '../protocol';
+import { isChangesDirection, isObjectName, type ChangesDirection, type FileChange } from '../protocol';
 import { runGitBytes } from './git';
 
 /** Also declared as the `onFileSystem:` activation event in package.json, so restored diff tabs activate us. */
@@ -12,9 +12,22 @@ export interface RevisionFile {
   readonly path: string;
   /** The commit whose diff shows this empty side; change stepping finds the commit of a deleted file's diff by it. */
   readonly commit?: string;
+  /** The changes row whose range the diff shows, on its right side; change stepping compares against `base` then. */
+  readonly direction?: ChangesDirection;
+  readonly base?: string;
 }
 
-/** A diff for the host to open: `left` is the first parent's side, `right` the commit's. */
+/** What a diff compares: a commit against its first parent, or a changes row's range, its tip against the merge base. */
+export interface Comparison {
+  /** The commit, or the range's tip. */
+  readonly commit: string;
+  /** The first parent, absent for a root commit; or the merge base. */
+  readonly base: string | undefined;
+  /** Present for a range. */
+  readonly direction?: ChangesDirection;
+}
+
+/** A diff for the host to open: `left` is the base's side, `right` the commit's. */
 export interface DiffRequest {
   readonly commit: string;
   readonly left: RevisionFile;
@@ -35,13 +48,14 @@ export function shortHash(hash: string): string {
   return hash.slice(0, 7);
 }
 
-/** The diff of `file` as changed by `hash` against its first parent. */
-export function toDiffRequest(repositoryRoot: string, hash: string, parent: string | undefined, file: FileChange, preview: boolean): DiffRequest {
+/** The diff of `file` as `comparison` changes it. */
+export function toDiffRequest(repositoryRoot: string, { commit, base, direction }: Comparison, file: FileChange, preview: boolean): DiffRequest {
   const { path } = file;
   const left: RevisionFile =
-    file.status === 'A' || parent === undefined ? { repositoryRoot, path } : { repositoryRoot, revision: parent, path: file.oldPath ?? path };
-  const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit: hash } : { repositoryRoot, revision: hash, path };
-  return { commit: hash, left, right, preview };
+    file.status === 'A' || base === undefined ? { repositoryRoot, path } : { repositoryRoot, revision: base, path: file.oldPath ?? path };
+  const range = direction === undefined ? {} : { direction, ...(base === undefined ? {} : { base }) };
+  const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit, ...range } : { repositoryRoot, revision: commit, path, ...range };
+  return { commit, left, right, preview };
 }
 
 export function toRevisionUri(file: RevisionFile): UriParts {
@@ -52,6 +66,12 @@ export function toRevisionUri(file: RevisionFile): UriParts {
   if (file.commit !== undefined) {
     query.set('commit', file.commit);
   }
+  if (file.direction !== undefined) {
+    query.set('direction', file.direction);
+  }
+  if (file.base !== undefined) {
+    query.set('base', file.base);
+  }
   return { scheme: REVISION_SCHEME, path: `/${file.path}`, query: query.toString() };
 }
 
@@ -61,14 +81,26 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
   const repositoryRoot = query.get('repository');
   const revision = query.get('revision') ?? undefined;
   const commit = query.get('commit') ?? undefined;
+  const direction = query.get('direction') ?? undefined;
+  const base = query.get('base') ?? undefined;
   const path = uri.path.slice(1);
   if (uri.scheme !== REVISION_SCHEME || repositoryRoot === null || path === '') {
     return undefined;
   }
-  if ([revision, commit].some((name) => name !== undefined && !isObjectName(name))) {
+  if ([revision, commit, base].some((name) => name !== undefined && !isObjectName(name))) {
     return undefined;
   }
-  return { repositoryRoot, path, ...(revision === undefined ? {} : { revision }), ...(commit === undefined ? {} : { commit }) };
+  if (direction !== undefined && !isChangesDirection(direction)) {
+    return undefined;
+  }
+  return {
+    repositoryRoot,
+    path,
+    ...(revision === undefined ? {} : { revision }),
+    ...(commit === undefined ? {} : { commit }),
+    ...(direction === undefined ? {} : { direction }),
+    ...(base === undefined ? {} : { base }),
+  };
 }
 
 export async function readRevision(gitPath: string, file: RevisionFile, signal: AbortSignal): Promise<RevisionContent> {

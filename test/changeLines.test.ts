@@ -16,12 +16,12 @@ describe('readChangeLines', () => {
   });
 
   async function changeLines(hash: string, path: string): Promise<readonly number[]> {
-    const { parent, files } = await readCommitFiles('git', repo.path, hash, abort.signal);
-    const file = files.find((f) => f.path === path);
+    const comparison = await readCommitFiles('git', repo.path, hash, abort.signal);
+    const file = comparison.files.find((f) => f.path === path);
     if (file === undefined) {
       throw new Error(`${path} not changed`);
     }
-    return readChangeLines('git', repo.path, hash, parent, file, abort.signal);
+    return readChangeLines('git', repo.path, comparison, file, abort.signal);
   }
 
   it('starts each change of a modified file at its first modified-side line', async () => {
