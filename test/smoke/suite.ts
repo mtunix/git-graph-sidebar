@@ -815,8 +815,8 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
   }
 }
 
-// Two commands in one turn: the second arms the hint before the selection event of the first's cursor move arrives.
-async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
+// Three commands in one turn: the third arms the hint before the selection events of the first two's cursor moves arrive.
+async function theCursorMovesOfStepsKeepTheNextHintArmed(): Promise<void> {
   const repo = await FixtureRepo.create();
   try {
     const parent = await repo.commit('add', { files: { 'a.txt': TEN_LINES, 'b.txt': TEN_LINES } });
@@ -827,10 +827,10 @@ async function theCursorMoveOfAStepKeepsTheNextHintArmed(): Promise<void> {
     const revisionOf = (path: string) => (uri: vscode.Uri) => uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(hash);
     await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent, parents: [parent] }, { status: 'M', path: 'a.txt' }, true));
     const a = await visibleEditor(revisionOf('/a.txt'));
-    a.selection = new vscode.Selection(2, 0, 2, 0);
+    a.selection = new vscode.Selection(0, 0, 0, 0);
     await sleep(500);
 
-    await Promise.all([vscode.commands.executeCommand('gitGraphSidebar.nextChange'), vscode.commands.executeCommand('gitGraphSidebar.nextChange')]);
+    await Promise.all([0, 1, 2].map(() => vscode.commands.executeCommand('gitGraphSidebar.nextChange')));
     await sleep(500);
     await vscode.commands.executeCommand('gitGraphSidebar.nextChange');
 
@@ -872,5 +872,5 @@ export async function run(): Promise<void> {
     await viewRepo.dispose();
   }
   await f7StepsOnlyInExtensionDiffs();
-  await theCursorMoveOfAStepKeepsTheNextHintArmed();
+  await theCursorMovesOfStepsKeepTheNextHintArmed();
 }

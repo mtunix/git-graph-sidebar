@@ -14,6 +14,7 @@ import {
   type ReviewState,
   type ReviewStep,
 } from '../core/reviewNavigator';
+import { CursorEchoes } from './cursorEchoes';
 import { logError } from './log';
 import { openDiff, rangeName } from './openDiff';
 import { gitApi, isOpenRepository } from './repositories';
@@ -31,12 +32,6 @@ type Review = ReviewedChanges & {
   readonly state: ReviewState;
 };
 
-/** The selection event of a cursor move of ours; `uri` is the document's `Uri.toString()`. */
-interface Echo {
-  readonly uri: string;
-  readonly line: number;
-}
-
 /** The file of one of this extension's diffs, and that diff's modified side as `Uri.toString()`. */
 interface ShownFile {
   readonly uri: string;
@@ -53,16 +48,11 @@ export class ReviewController implements vscode.Disposable {
   private readonly decoration = vscode.window.createTextEditorDecorationType({
     after: { color: new vscode.ThemeColor('editorGhostText.foreground'), fontStyle: 'italic', margin: '0 0 0 3ch' },
   });
-  /** The selection event `moveCursor` still owes; it arrives late, possibly after the next command armed a hint. */
-  private echo: Echo | undefined;
+  private readonly echoes = new CursorEchoes();
   private readonly selectionListener = vscode.window.onDidChangeTextEditorSelection(({ textEditor, selections }) => {
     const line = (selections[0]?.active.line ?? 0) + 1;
-    const echo = this.echo;
-    if (echo?.uri === textEditor.document.uri.toString()) {
-      this.echo = undefined;
-      if (echo.line === line) {
-        return;
-      }
+    if (this.echoes.owes(textEditor.document.uri.toString(), line)) {
+      return;
     }
     void this.enqueue(async () => {
       const review = this.review;
@@ -203,7 +193,7 @@ export class ReviewController implements vscode.Disposable {
         return;
       case 'moveCursor':
         this.clearHint();
-        this.echo = moveCursor(editor, effect.line);
+        moveCursor(editor, effect.line, this.echoes);
         return;
       case 'openFile':
         this.clearHint();
@@ -279,14 +269,15 @@ function activeDiffEditor(): vscode.TextEditor | undefined {
   return vscode.window.visibleTextEditors.find((editor) => editor.document.uri.toString() === uri);
 }
 
-/** Returns the selection event the move owes, if the selection changes. */
-function moveCursor(editor: vscode.TextEditor, line: number): Echo | undefined {
+/** `echoes` expects the move's selection event, if the selection changes. */
+function moveCursor(editor: vscode.TextEditor, line: number, echoes: CursorEchoes): void {
   const position = editor.document.validatePosition(new vscode.Position(line - 1, 0));
   const selection = new vscode.Selection(position, position);
-  const echo = editor.selection.isEqual(selection) ? undefined : { uri: editor.document.uri.toString(), line: position.line + 1 };
+  if (!editor.selection.isEqual(selection)) {
+    echoes.expect(editor.document.uri.toString(), position.line + 1);
+  }
   editor.selection = selection;
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
-  return echo;
 }
 
 function hintText(hint: Hint, { commit, direction }: Comparison): string {
