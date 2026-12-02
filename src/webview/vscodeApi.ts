@@ -5,7 +5,7 @@ import type { SearchMode } from './searchInput';
 /** UI state VS Code keeps while the view is hidden; the webview itself is destroyed. */
 export interface WebviewState {
   readonly scrollTop: number;
-  /** Hashes of expanded commits. */
+  /** `ownerKey`s of the expanded rows: commit hashes, changes rows' directions. */
   readonly expanded: readonly string[];
   /** Expanded merges compared with a parent other than their first. */
   readonly chosenParents?: readonly (readonly [hash: string, parent: string])[];

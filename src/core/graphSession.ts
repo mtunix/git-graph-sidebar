@@ -29,7 +29,7 @@ import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, t
 import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { RegexTimeoutError } from './regexMatcher';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
-import { toDiffRequest, type Comparison, type DiffRequest, type RevisionFile } from './revision';
+import { toDiffRequest, type Comparison, type DiffRequest, type RangeComparison, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { readMatchGraph, searchHistory, type HistoryWalk } from './search';
 import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
@@ -243,11 +243,22 @@ export class GraphSession {
         return;
       case 'expandCommit': {
         const history = this.history;
-        const { files, parents = [] } = await this.filesOf(request);
-        // The view asks again for a range once the new history's rows arrive.
-        if ('direction' in request && history !== this.history) {
+        // The view asks again for a range once the new history's rows arrive; `readPage` posts a failed history.
+        const dropped = async (): Promise<boolean> =>
+          'direction' in request && (history !== this.history || rangeIn(await history?.graph.catch(() => undefined), request.direction) === undefined);
+        let compared: ComparedFiles;
+        try {
+          compared = await this.filesOf(request);
+        } catch (error) {
+          if (await dropped()) {
+            return;
+          }
+          throw error;
+        }
+        if (await dropped()) {
           return;
         }
+        const { files, parents = [] } = compared;
         this.host.post({ ...request, type: 'commitFiles', files, ...(parents.length > 1 ? { parents } : {}) });
         return;
       }
@@ -361,15 +372,12 @@ export class GraphSession {
     return files;
   }
 
-  /** The range of the graph's changes row of `direction`: merge base to upstream, or to the current branch. */
-  private async rangeOf(direction: ChangesDirection): Promise<Comparison & { readonly base: string }> {
-    const graph = await this.history?.graph;
-    const tip = (direction === 'incoming' ? graph?.refs.upstream : graph?.refs.current)?.revision;
-    const base = graph?.mergeBase;
-    if (tip === undefined || base === undefined) {
+  private async rangeOf(direction: ChangesDirection): Promise<RangeComparison> {
+    const range = rangeIn(await this.history?.graph, direction);
+    if (range === undefined) {
       throw new Error(`No ${direction} changes`);
     }
-    return { commit: tip, base, direction };
+    return range;
   }
 
   /** Commit, checkout, fetch, pull and rebase all move a ref; built-in Git also reports changes that move none. */
@@ -740,6 +748,14 @@ function layoutOptions(refs: RepositoryRefs, drawn: readonly HistoryRef[]): Lane
 function commitRow(viewModel: LaneLayoutViewModel<Commit> & { readonly kind: 'HEAD' | 'node' }): CommitRow {
   const { id, subject, references, author, authorDate } = viewModel.historyItem;
   return { hash: id, subject, graph: toRowGraph(viewModel), refs: references, author, authorDate };
+}
+
+/** The range of the graph's changes row of `direction`: merge base to upstream, or to the current branch; undefined
+ * without that row, or without a graph. */
+function rangeIn(graph: HistoryGraph | undefined, direction: ChangesDirection): RangeComparison | undefined {
+  const tip = (direction === 'incoming' ? graph?.refs.upstream : graph?.refs.current)?.revision;
+  const base = graph?.mergeBase;
+  return tip === undefined || base === undefined ? undefined : { commit: tip, base, direction };
 }
 
 function draws(drawn: readonly HistoryRef[], ref: HistoryRef | undefined): boolean {
