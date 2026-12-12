@@ -7,14 +7,14 @@ import { RefBadge } from './RefBadges';
 import type { ListedCommit } from './rows';
 
 const SHOW_DELAY_MS = 500;
-/** Time to cross from the row onto the card. */
+/** Time to cross from a row onto the next row or the pane. */
 const HIDE_DELAY_MS = 200;
 
 export interface HoverTarget {
   readonly commit: ListedCommit;
-  /** The row's viewport rectangle when the card opened. */
-  readonly anchor: DOMRect;
-  /** Opened by the keyboard: the card takes focus, so screen readers read it, and hands it back here when it closes. */
+  /** Kept in view above the pane. */
+  readonly row: Element;
+  /** Opened by the keyboard: the pane takes focus, so screen readers read it, and hands it back here when it closes. */
   readonly returnFocus?: HTMLElement;
 }
 
@@ -23,13 +23,13 @@ export interface Hover {
   readonly enterRow: (commit: ListedCommit, row: Element) => void;
   /** At once, for the keyboard. */
   readonly showFor: (commit: ListedCommit, row: Element, returnFocus: HTMLElement) => void;
-  /** The pointer left the row or the card. */
+  /** The pointer left the row or the pane. */
   readonly leave: () => void;
   readonly enterCard: () => void;
   readonly hide: () => void;
 }
 
-/** The commit whose card is open: one the pointer rested on, kept while the pointer is on its row or the card. */
+/** The commit whose pane is open: the last one the pointer rested on, kept while the pointer is on a commit row or the pane. */
 export function useHover(): Hover {
   const [target, setTarget] = useState<HoverTarget>();
   const shown = useRef<string>(undefined);
@@ -55,18 +55,17 @@ export function useHover(): Hover {
     target,
     enterRow: (commit, row) => {
       clearTimeout(showTimer.current);
-      if (shown.current === commit.hash) {
-        clearTimeout(hideTimer.current);
-        return;
+      clearTimeout(hideTimer.current);
+      if (shown.current !== commit.hash) {
+        showTimer.current = window.setTimeout(() => {
+          show({ commit, row });
+        }, SHOW_DELAY_MS);
       }
-      showTimer.current = window.setTimeout(() => {
-        show({ commit, anchor: row.getBoundingClientRect() });
-      }, SHOW_DELAY_MS);
     },
     showFor: (commit, row, returnFocus) => {
       clearTimeout(showTimer.current);
       clearTimeout(hideTimer.current);
-      show({ commit, anchor: row.getBoundingClientRect(), returnFocus });
+      show({ commit, row, returnFocus });
     },
     leave: () => {
       clearTimeout(showTimer.current);
@@ -90,14 +89,15 @@ function SignatureLine({ signature: { name, email, date }, role }: { readonly si
   return (
     <div>
       <span class="codicon codicon-account" /> <strong title={email}>{name}</strong>
-      {role !== undefined && <em> ({role})</em>}, <span class="codicon codicon-history" /> {formatRelativeDate(date)} ({formatDate(date)})
+      {role !== undefined && <em> ({role})</em>}, <span class="codicon codicon-history" />{' '}
+      <span title={formatDate(date)}>{formatRelativeDate(date)}</span>
     </div>
   );
 }
 
-/** A commit's details in a card below its row, or above when there is more room; the card scrolls when too tall. */
+/** A commit's details in a pane docked below the list, which shrinks to make room. */
 export function CommitHover({
-  target: { commit, anchor, returnFocus },
+  target: { commit, row, returnFocus },
   details: { author, committer, message, stats },
   onEnter,
   onLeave,
@@ -111,27 +111,15 @@ export function CommitHover({
   readonly onHide: () => void;
   readonly onCopyHash: (hash: string) => void;
 }): JSX.Element {
-  const card = useRef<HTMLDivElement>(null);
-  const [placement, setPlacement] = useState<{ readonly top: number; readonly maxHeight: number }>();
+  const pane = useRef<HTMLDivElement>(null);
 
-  // Measured unconstrained and hidden before the first paint; a new target remounts the card.
+  // A new target remounts the pane.
   useLayoutEffect(() => {
-    const height = card.current?.offsetHeight ?? 0;
-    const below = window.innerHeight - anchor.bottom;
-    const above = anchor.top;
-    setPlacement(
-      height <= below || below >= above
-        ? { top: anchor.bottom, maxHeight: below }
-        : { top: Math.max(0, anchor.top - height), maxHeight: above },
-    );
-  }, [anchor]);
-
-  const placed = placement !== undefined;
-  useEffect(() => {
-    if (placed && returnFocus !== undefined) {
-      card.current?.focus();
+    row.scrollIntoView({ block: 'nearest' });
+    if (returnFocus !== undefined) {
+      pane.current?.focus();
     }
-  }, [placed, returnFocus]);
+  }, [row, returnFocus]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -148,17 +136,12 @@ export function CommitHover({
   return (
     <div
       class="hover"
-      ref={card}
+      ref={pane}
       role="tooltip"
       tabIndex={-1}
-      style={
-        placement === undefined
-          ? { visibility: 'hidden' }
-          : { top: `${String(placement.top)}px`, maxHeight: `${String(placement.maxHeight)}px` }
-      }
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
-      // Holding focus, the card owns Escape: the view's Escape would also clear the search.
+      // Holding focus, the pane owns Escape: the view's Escape would also clear the search.
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();

@@ -16,7 +16,7 @@ export interface VirtualListProps<T> {
   readonly onNearEnd: (() => void) | undefined;
   /** Applied whenever items change until the user scrolls: later pages extend the reach, restored file rows shift it. */
   readonly restoreScrollTop: number | undefined;
-  readonly onScroll: (scrollTop: number) => void;
+  readonly onScroll?: (scrollTop: number) => void;
   /** Each new object scrolls the item with this key into view, ending any restore. */
   readonly reveal?: { readonly key: string; readonly align: RevealAlign } | undefined;
   /** Each new object scrolls to `top`, ending any restore. */
@@ -133,7 +133,7 @@ export function VirtualList<T>({
           pendingRestore.current = undefined;
         }
         if (pendingRestore.current === undefined) {
-          onScroll(top);
+          onScroll?.(top);
         }
       }}
     >

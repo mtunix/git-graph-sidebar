@@ -496,6 +496,11 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
   }
 }
 
+/** Dispatches a pointer event of `type` on the view's `element`, bubbling as the browser's own does. */
+function mouseIn(element: string, type: string): Promise<unknown> {
+  return evaluateInView(`${element}.dispatchEvent(new MouseEvent('${type}', { bubbles: ${String(type !== 'mouseenter' && type !== 'mouseleave')} }))`);
+}
+
 // A pointer resting on a commit row opens its card; pressing the row before the delay opens none.
 async function aPressOnARowOpensNoHoverCard(repo: FixtureRepo): Promise<void> {
   await repo.commit('hover me');
@@ -503,8 +508,7 @@ async function aPressOnARowOpensNoHoverCard(repo: FixtureRepo): Promise<void> {
   await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
   const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'hover me')?.parentElement";
   await viewReaches(`${row} !== undefined`, 'commit not listed');
-  const mouse = (type: string): Promise<unknown> =>
-    evaluateInView(`${row}.dispatchEvent(new MouseEvent('${type}', { bubbles: ${String(type !== 'mouseenter' && type !== 'mouseleave')} }))`);
+  const mouse = (type: string): Promise<unknown> => mouseIn(row, type);
 
   await mouse('mouseenter');
   await viewReaches("view.querySelector('.hover') !== null", 'resting pointer opened no hover card');
@@ -581,6 +585,47 @@ async function keysWalkTheTree(repo: FixtureRepo): Promise<void> {
   } finally {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   }
+}
+
+// The card docks below the list, which shrinks around the row it describes; it stays while the pointer crosses other rows.
+async function theHoverCardCoversNoRow(): Promise<void> {
+  await vscode.commands.executeCommand('workbench.view.explorer');
+  await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+  const rows = "view.querySelector('.rows')";
+  const subjects = "[...view.querySelectorAll('.row.commit .subject')]";
+  await viewReaches(`${subjects}.length > 0`, 'no commit listed');
+  const lastShown = String(
+    await evaluateInView(
+      `${subjects}.filter((s) => s.parentElement.getBoundingClientRect().bottom <= ${rows}.getBoundingClientRect().bottom).at(-1)?.textContent`,
+    ),
+  );
+  const row = (subject: string): string => `${subjects}.find((s) => s.textContent === ${JSON.stringify(subject)})?.parentElement`;
+  const above = String(await evaluateInView(`${row(lastShown)}.previousElementSibling.querySelector('.subject').textContent`));
+  const card = "view.querySelector('.hover')";
+  const hash = `${card}?.querySelector('.full-hash')?.textContent`;
+
+  await mouseIn(row(lastShown), 'mouseenter');
+  await viewReaches(`${card} !== null`, 'resting pointer opened no hover card');
+  const rect = (element: string): string => `${element}.getBoundingClientRect()`;
+  assert.equal(await evaluateInView(`${rect(rows)}.bottom <= ${rect(card)}.top`), true, 'hover card covers the list');
+  await viewReaches(
+    `${rect(row(lastShown))}.top >= ${rect(rows)}.top && ${rect(row(lastShown))}.bottom <= ${rect(rows)}.bottom`,
+    'hovered row left the shrunken list',
+  );
+
+  // Past the hide delay, before the show delay.
+  const hashAfterHideDelay = async (): Promise<unknown> => {
+    await evaluateInView(`(window => { window.smokeCardHash = undefined; setTimeout(() => { window.smokeCardHash = ${hash} ?? null; }, 350); })(view.defaultView)`);
+    await viewReaches('view.defaultView.smokeCardHash !== undefined', 'card not sampled');
+    return evaluateInView('view.defaultView.smokeCardHash');
+  };
+  const first = String(await evaluateInView(hash));
+  await mouseIn(row(lastShown), 'mouseleave');
+  await mouseIn(row(above), 'mouseenter');
+  assert.equal(await hashAfterHideDelay(), first, 'hover card closed while the pointer crossed rows');
+  await viewReaches(`${hash} !== null && ${hash} !== ${JSON.stringify(first)}`, 'hover card did not move to the row under the pointer');
+  await mouseIn(row(above), 'mouseleave');
+  await viewReaches(`${card} === null`, 'hover card stayed after the pointer left');
 }
 
 // Real keys in the search box; ↑ recalls the query from workspace state through the host.
@@ -866,6 +911,7 @@ export async function run(): Promise<void> {
     await rowMenusActOnTheirRow(viewRepo);
     await aPressOnARowOpensNoHoverCard(viewRepo);
     await keysWalkTheTree(viewRepo);
+    await theHoverCardCoversNoRow();
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await aRegexSearchMatchesInItsWorker(viewRepo);

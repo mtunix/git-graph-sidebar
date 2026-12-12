@@ -599,7 +599,6 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           reveal={reveal}
           onNearEnd={undefined}
           restoreScrollTop={undefined}
-          onScroll={hover.hide}
         />
       ) : commits === undefined ? undefined : (
         <VirtualList
@@ -616,10 +615,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           restoreScrollTop={state.current.scrollTop}
           reveal={reveal}
           scrollTo={graphScroll}
-          onScroll={(scrollTop) => {
-            hover.hide();
-            saveScrollTop(scrollTop);
-          }}
+          onScroll={saveScrollTop}
           footer={gitError?.nextPage === true && <GitError message={gitError.message} onRetry={retry} />}
         />
       )}
