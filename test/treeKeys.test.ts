@@ -85,8 +85,6 @@ describe('treeKeyAction', () => {
 
   const comparison = { left: first.hash, leftSubject: '1' };
   it.each<[string, KeyInput, number, ReadonlySet<string>, TreeAction | undefined]>([
-    ['→ expands the Comparison row', key('ArrowRight'), 0, new Set(), { kind: 'toggle', key: ownerKey(comparison) }],
-    ['F7 on the Comparison row reviews its files', key('F7'), 0, new Set(), { kind: 'review', owner: { left: first.hash } }],
     ['F7 on a file of the Comparison starts the review there', key('F7'), 1, new Set([ownerKey(comparison)]), { kind: 'review', owner: { left: first.hash }, path: 'a.txt' }],
   ])('%s', (_, input, focused, open, expected) => {
     const listed = flattenComparison(comparison, open, new Map([[ownerKey(comparison), [a]]]), 'list', true);

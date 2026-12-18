@@ -379,6 +379,12 @@ async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Pr
     await pressFunctionKey(7); // End-of-file hint.
     await pressFunctionKey(7);
     await cursorReaches(await visibleEditor(onDisk('w2.txt')), 5);
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(onDisk('w3.txt')), 0);
+    await pressFunctionKey(7);
+    const status = "[...document.querySelectorAll('.statusbar-item')].some((item) => item.textContent === 'End of comparison')";
+    assert.ok(await waitFor(async () => (await evaluate(status)) === true), 'no End of comparison hint after the last file');
 
     await evaluateInView(`${comparison}.querySelector('.row-action').click()`);
     await viewReaches(`${comparison} === null`, 'comparison not closed');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GraphColor, type ChangesRow, type CommitRow, type ComparisonRow, type FileChange, type RowGraph } from '../src/protocol';
-import { comparedOwner, filesKey, flattenComparison, flattenResults, flattenRows, listedFiles, ownerKey, rowKey } from '../src/webview/rows';
+import { comparedOwner, expandable, filesKey, flattenComparison, flattenResults, flattenRows, listedFiles, ownerKey, rowKey } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
 const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
@@ -100,6 +100,10 @@ describe('flattenComparison', () => {
       { kind: 'comparison', comparison, position: 1 },
       { kind: 'file', owner: comparison, file: added, position: 1, setSize: 1 },
     ]);
+  });
+
+  it('expands the Comparison row to its files', () => {
+    expect(expandable({ kind: 'comparison', comparison, position: 1 })).toBe(comparison);
   });
 
   it('keys a Comparison with the working tree apart from one with a commit, and from commits', () => {
