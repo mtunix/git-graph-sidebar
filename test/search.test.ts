@@ -30,10 +30,16 @@ describe('GraphSession search', () => {
   let lastSearchId = 0;
 
   function start(
-    options: { pageSize?: number; refFilter?: RefFilter; gitPath?: string; onPost?: (message: HostMessage) => void } = {},
+    options: { pageSize?: number; maxBatchCommits?: number; refFilter?: RefFilter; gitPath?: string; onPost?: (message: HostMessage) => void } = {},
   ): void {
     ({ session, messages } = startSession(
-      { repositoryRoot: repo.path, gitPath: options.gitPath ?? 'git', pageSize: options.pageSize ?? 200, refFilter: options.refFilter },
+      {
+        repositoryRoot: repo.path,
+        gitPath: options.gitPath ?? 'git',
+        pageSize: options.pageSize ?? 200,
+        maxBatchCommits: options.maxBatchCommits,
+        refFilter: options.refFilter,
+      },
       options.onPost,
     ));
   }
@@ -633,6 +639,38 @@ describe('GraphSession search', () => {
       await session.handle({ type: 'showInGraph', hash: deep });
 
       expect(appendedSizes()).toEqual([1, 2, 4, 8]);
+      expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: deep });
+    });
+
+    it('caps the batches up to a deep match at the most commits a batch holds', async () => {
+      const needle = await deepCommit('needle');
+      start({ pageSize: 1, maxBatchCommits: 4 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+
+      expect(await jump(lastSearchId, 'next')).toBe(needle);
+      expect(appendedSizes()).toEqual([1, 2, 4, 4, 4]);
+    });
+
+    it('caps the batches up to a deep commit shown in the graph at the most commits a batch holds', async () => {
+      const deep = await deepCommit('deep');
+      start({ pageSize: 1, maxBatchCommits: 4 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+
+      await session.handle({ type: 'showInGraph', hash: deep });
+
+      expect(appendedSizes()).toEqual([1, 2, 4, 4, 4]);
+      expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: deep });
+    });
+
+    it('loads a page per batch when a page holds more commits than a batch', async () => {
+      const deep = await deepCommit('deep');
+      start({ pageSize: 2, maxBatchCommits: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+
+      await session.handle({ type: 'showInGraph', hash: deep });
+
+      expect(appendedSizes()).toEqual([2, 2, 2, 2, 2, 2, 2]);
       expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: deep });
     });
 

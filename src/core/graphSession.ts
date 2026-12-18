@@ -38,11 +38,15 @@ import { readMatchGraph, searchHistory, type HistoryWalk } from './search';
 import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
 
 export const DEFAULT_PAGE_SIZE = 200;
+/** Where doubling batches stop growing: each batch is one `appendRows`, which the view lays out at once. */
+export const MAX_BATCH_COMMITS = 12_800;
 
 export interface GraphSessionOptions {
   readonly repositoryRoot: string;
   readonly gitPath: string;
   readonly pageSize: number;
+  /** `MAX_BATCH_COMMITS` when absent. */
+  readonly maxBatchCommits?: number | undefined;
   /** Auto when absent. */
   readonly refFilter?: RefFilter | undefined;
   /** Both when absent. */
@@ -563,7 +567,7 @@ export class GraphSession {
   }
 
   /** Concurrent requests share the pages being loaded. The view lays out all its rows per `appendRows`: a reveal far down
-   * doubles `pages` per call, which keeps it linear. */
+   * doubles `pages` per call up to `maxBatchCommits`, so it lays out a few times, not once a page. */
   private loadNextPage(pages = 1): Promise<void> {
     const history = (this.history ??= this.openHistory());
     history.loading ??= this.readPage(history, pages).finally(() => {
@@ -721,8 +725,14 @@ export class GraphSession {
         return;
       }
       await this.loadNextPage(pages);
-      pages *= 2;
+      pages = this.nextBatch(pages);
     }
+  }
+
+  /** Twice `pages`, up to the pages of `maxBatchCommits`. */
+  private nextBatch(pages: number): number {
+    const { pageSize, maxBatchCommits = MAX_BATCH_COMMITS } = this.options;
+    return Math.max(1, Math.min(pages * 2, Math.floor(maxBatchCommits / pageSize)));
   }
 
   /** Loads pages until the match is loaded, waiting for the search before wrapping around; resolves silently once the
@@ -754,7 +764,7 @@ export class GraphSession {
         return;
       }
       await this.loadNextPage(pages);
-      pages *= 2;
+      pages = this.nextBatch(pages);
     }
   }
 
