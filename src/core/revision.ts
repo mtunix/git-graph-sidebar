@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep, type PlatformPath } from 'node:path';
 import { isChangesDirection, isObjectName, type ChangesDirection, type FileChange } from '../protocol';
 import { runGitBytes } from './git';
 
@@ -127,6 +127,16 @@ export function shownComparison(file: RevisionFile): ShownComparison | undefined
     return undefined;
   }
   return { commit, ...(direction === undefined ? {} : { direction }), ...(base === undefined ? {} : { base }) };
+}
+
+/** `fsPath` relative to `root`, `/`-separated; undefined outside it. */
+export function repositoryPath(
+  root: string,
+  fsPath: string,
+  path: Pick<PlatformPath, 'relative' | 'isAbsolute' | 'sep'> = { relative, isAbsolute, sep },
+): string | undefined {
+  const inRoot = path.relative(root, fsPath);
+  return inRoot === '' || inRoot === '..' || inRoot.startsWith(`..${path.sep}`) || path.isAbsolute(inRoot) ? undefined : inRoot.split(path.sep).join('/');
 }
 
 export function toRevisionUri(file: RevisionFile): UriParts {

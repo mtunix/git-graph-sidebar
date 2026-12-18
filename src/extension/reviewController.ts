@@ -1,9 +1,8 @@
-import { isAbsolute, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as vscode from 'vscode';
 import { readChangeLines } from '../core/changeLines';
 import { readShownFiles, type ComparedFiles } from '../core/commitFiles';
-import { fromRevisionUri, shownComparison, toDiffRequest, type Comparison } from '../core/revision';
+import { fromRevisionUri, repositoryPath, shownComparison, toDiffRequest, type Comparison } from '../core/revision';
 import { shortHash } from '../protocol';
 import {
   openAt,
@@ -281,12 +280,6 @@ function diffSides({ original, modified }: vscode.TabInputTextDiff): DiffSides {
 
 function sameDiff(a: DiffSides | undefined, b: DiffSides | undefined): boolean {
   return a?.uri === b?.uri && a?.original === b?.original;
-}
-
-/** `fsPath` relative to `root`, `/`-separated; undefined outside it. */
-function repositoryPath(root: string, fsPath: string): string | undefined {
-  const path = relative(root, fsPath);
-  return path === '' || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? undefined : path.split(sep).join('/');
 }
 
 /** The active tab when it is one of this extension's diffs, and the editor of its modified side. */

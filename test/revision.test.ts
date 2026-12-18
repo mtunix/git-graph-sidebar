@@ -1,5 +1,6 @@
+import { posix, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fromRevisionUri, readRevision, REVISION_SCHEME, toRevisionUri, type RevisionFile } from '../src/core/revision';
+import { fromRevisionUri, readRevision, repositoryPath, REVISION_SCHEME, toRevisionUri, type RevisionFile } from '../src/core/revision';
 import { FixtureRepo } from './fixture';
 
 const HASH = 'a'.repeat(40);
@@ -40,6 +41,25 @@ describe('revision URI', () => {
     ['no file path', { scheme: REVISION_SCHEME, path: '/', query: 'repository=%2Frepo' }],
   ])('rejects %s', (_, uri) => {
     expect(fromRevisionUri(uri)).toBeUndefined();
+  });
+});
+
+describe('repositoryPath', () => {
+  it.each<[string, typeof posix, string, string, string | undefined]>([
+    ['a file in a folder, /-separated', posix, '/repo', '/repo/src/a.ts', 'src/a.ts'],
+    ['the root itself', posix, '/repo', '/repo', undefined],
+    ['a file beside the root', posix, '/repo', '/repo2/a.ts', undefined],
+    ['the parent of the root', posix, '/repo/sub', '/repo', undefined],
+    ['a name starting with ..', posix, '/repo', '/repo/..a.ts', '..a.ts'],
+    ['a backslash in a name', posix, '/repo', '/repo/a\\b.ts', 'a\\b.ts'],
+    ['a Windows file in a folder, /-separated', win32, 'C:\\repo', 'C:\\repo\\src\\a.ts', 'src/a.ts'],
+    ['a Windows drive letter in another case', win32, 'C:\\repo', 'c:\\repo\\a.ts', 'a.ts'],
+    ['a file on another drive', win32, 'C:\\repo', 'D:\\repo\\a.ts', undefined],
+    ['a file in a UNC share', win32, '\\\\server\\share\\repo', '\\\\server\\share\\repo\\src\\a.ts', 'src/a.ts'],
+    ['a file in another UNC share', win32, '\\\\server\\share\\repo', '\\\\server\\other\\repo\\a.ts', undefined],
+    ['a Windows file beside the root', win32, 'C:\\repo', 'C:\\other\\a.ts', undefined],
+  ])('%s', (_, path, root, fsPath, expected) => {
+    expect(repositoryPath(root, fsPath, path)).toBe(expected);
   });
 });
 
