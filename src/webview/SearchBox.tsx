@@ -108,25 +108,28 @@ export function SearchBox({ input, results, history, onInput, mode, onModeChange
         />
       </div>
       <div class="search-progress" role="progressbar" aria-label={strings.searching} hidden={results === undefined || results.done} />
-      {results !== undefined && (
-        <div class={results.error === undefined ? 'search-status' : 'search-status error'} aria-live="polite">
-          {describeSearchResults(results, strings, formatNumber)}
-          {mode === 'filter' && results.canSearchAllBranches && (
-            <>
-              {' · '}
-              <button
-                type="button"
-                class="search-scope"
-                onClick={() => {
-                  onInput({ ...input, allBranches: true });
-                }}
-              >
-                {strings.searchAllBranches}
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {/* Mounted while empty: a screen reader announces only changes to a live region it already knows. */}
+      <div aria-live="polite">
+        {results !== undefined && (
+          <div class={results.error === undefined ? 'search-status' : 'search-status error'}>
+            {describeSearchResults(results, strings, formatNumber)}
+            {mode === 'filter' && results.canSearchAllBranches && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  class="search-scope"
+                  onClick={() => {
+                    onInput({ ...input, allBranches: true });
+                  }}
+                >
+                  {strings.searchAllBranches}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

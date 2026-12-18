@@ -469,6 +469,7 @@ async function theClearButtonEmptiesTheSearch(repo: FixtureRepo): Promise<void> 
     await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
     await viewReaches(subjectListed('clear me'), 'commit not listed');
     assert.equal(await evaluateInView(`${clear} === null`), true, 'clear button shown on an empty search');
+    assert.equal(await evaluateInView("view.querySelector('.search [aria-live]')?.textContent"), '', 'no results live region before the first search');
     await evaluateInView(`${regexToggle}.click()`);
     await typeSearch('clear');
     await viewReaches(`${clear} !== null`, 'no clear button on a search with text');
