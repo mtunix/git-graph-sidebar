@@ -39,6 +39,10 @@ Layers:
 Seam 1 tests drive a graph session through protocol messages against real temp repos; `test/fixture.ts` builds those
 repos with fixed authors and dates.
 
+`node scripts/big-repo.mjs <new dir>` builds a large repository, the same every run, to time the graph session against.
+Without a commit-graph file, `git log --topo-order` reads the whole history before the first page; `git gc` writes one,
+so time with and without `git commit-graph write --reachable`.
+
 `media/icon.png` is rendered from `media/icon.svg`:
 `inkscape media/icon.svg --export-type=png --export-filename=media/icon.png -w 256 -h 256`.
 

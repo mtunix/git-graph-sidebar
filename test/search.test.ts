@@ -588,6 +588,19 @@ describe('GraphSession search', () => {
       return after.length > before ? after.at(-1) : undefined;
     }
 
+    /** The oldest of 16 commits, 15 pages of 1 below the first. */
+    async function deepCommit(subject: string): Promise<string> {
+      const deep = await repo.commit(subject);
+      for (let i = 1; i < 16; i++) {
+        await repo.commit(`hidden ${String(i)}`);
+      }
+      return deep;
+    }
+
+    function appendedSizes(): number[] {
+      return messages.flatMap((m) => (m.type === 'appendRows' ? [m.rows.length] : []));
+    }
+
     it('loads pages until the next match is reached, posting its row before revealing it', async () => {
       const needle = await repo.commit('needle');
       await repo.commit('one');
@@ -600,6 +613,27 @@ describe('GraphSession search', () => {
       expect(await jump(search.id, 'next')).toBe(needle);
       expect(graphSubjects()).toEqual(['two', 'one', 'needle']);
       expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: needle });
+    });
+
+    it('loads the pages up to a deep match in batches that double', async () => {
+      const needle = await deepCommit('needle');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await found('needle');
+
+      expect(await jump(lastSearchId, 'next')).toBe(needle);
+      expect(appendedSizes()).toEqual([1, 2, 4, 8]);
+    });
+
+    it('loads the pages up to a deep commit shown in the graph in batches that double', async () => {
+      const deep = await deepCommit('deep');
+      start({ pageSize: 1 });
+      await session.handle({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+
+      await session.handle({ type: 'showInGraph', hash: deep });
+
+      expect(appendedSizes()).toEqual([1, 2, 4, 8]);
+      expect(messages.at(-1)).toEqual({ type: 'revealCommit', hash: deep });
     });
 
     it('wraps from the first match back to the last, loading the pages up to it', async () => {
@@ -848,6 +882,21 @@ describe('GraphSession search', () => {
         'needle on main': ['needle root'],
         'needle root': [],
       });
+    });
+
+    it('drops a matching ancestor that another of its parents reaches', async () => {
+      await repo.commit('needle root');
+      await repo.commit('hidden fork');
+      await repo.branch('feature');
+      await repo.commit('needle on main');
+      await repo.checkout('feature');
+      await repo.commit('hidden on feature');
+      await repo.checkout('main');
+      await repo.merge('hidden merge', 'feature');
+      await repo.commit('needle top');
+      start();
+
+      expect(await graphed('needle')).toEqual({ 'needle top': ['needle on main'], 'needle on main': ['needle root'], 'needle root': [] });
     });
 
     it.each(['path:a', 'code:needle', 'before:2023-06-05', 'after:2023-05-01 msg:m'])(

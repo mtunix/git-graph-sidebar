@@ -555,10 +555,11 @@ export class GraphSession {
     this.history = undefined;
   }
 
-  /** Concurrent requests share the page being loaded. */
-  private loadNextPage(): Promise<void> {
+  /** Concurrent requests share the pages being loaded. The view lays out all its rows per `appendRows`: a reveal far down
+   * doubles `pages` per call, which keeps it linear. */
+  private loadNextPage(pages = 1): Promise<void> {
     const history = (this.history ??= this.openHistory());
-    history.loading ??= this.readPage(history).finally(() => {
+    history.loading ??= this.readPage(history, pages).finally(() => {
       history.loading = undefined;
     });
     return history.loading;
@@ -612,14 +613,14 @@ export class GraphSession {
     await this.loadNextPage();
   }
 
-  /** Posts the first page as `rows`, later ones as `appendRows`; an empty first page as `emptyState`. */
-  private async readPage(history: History): Promise<void> {
+  /** Posts the first page as `rows`, later `pages` pages as one `appendRows`; an empty first page as `emptyState`. */
+  private async readPage(history: History, pages: number): Promise<void> {
     const { signal } = history;
     let graph: HistoryGraph;
     let fields: string[];
     try {
       graph = await history.graph;
-      const commits = history.posted ? this.options.pageSize : history.firstPage;
+      const commits = history.posted ? this.options.pageSize * pages : history.firstPage;
       fields = (await graph.log?.read(LOG_FIELDS.length * commits)) ?? [];
     } catch (error) {
       if (!signal.aborted) {
@@ -703,6 +704,7 @@ export class GraphSession {
       }
       return;
     }
+    let pages = 1;
     while (!history.signal.aborted && id === this.latestReveal) {
       if (history.positions.has(hash)) {
         this.host.post(reveal);
@@ -711,7 +713,8 @@ export class GraphSession {
       if (history.ended) {
         return;
       }
-      await this.loadNextPage();
+      await this.loadNextPage(pages);
+      pages *= 2;
     }
   }
 
@@ -719,6 +722,7 @@ export class GraphSession {
    * search or the history is replaced. */
   private async jumpToMatch({ id, direction, from }: JumpToMatchMessage): Promise<void> {
     const history = this.history;
+    let pages = 1;
     for (;;) {
       const run = this.searchRun;
       if (history === undefined || history.signal.aborted || run?.id !== id) {
@@ -742,7 +746,8 @@ export class GraphSession {
         }
         return;
       }
-      await this.loadNextPage();
+      await this.loadNextPage(pages);
+      pages *= 2;
     }
   }
 

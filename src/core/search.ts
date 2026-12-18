@@ -81,7 +81,8 @@ function readRecord([hash = '', subject = '', body = '', author = '', committer 
   };
 }
 
-/** The matches newest first in topological order, their parents their nearest matching ancestors, first parent's first. */
+/** The matches newest first in topological order, their parents their nearest matching ancestors that no other parent
+ * reaches, first parent's first. */
 export async function readMatchGraph(
   matches: ReadonlySet<string>,
   { gitPath, repositoryRoot, revisions, batchSize, signal }: HistoryWalk,
@@ -94,6 +95,7 @@ export async function readMatchGraph(
   const waiting = new Map<string, Paths>();
   // Per match, its nearest matching ancestors.
   const found = new Map<string, Paths>();
+  const walkPositions = new Map<string, number>();
   for (;;) {
     const fields = await log.read(2 * batchSize, 2);
     signal.throwIfAborted();
@@ -105,11 +107,15 @@ export async function readMatchGraph(
       const parentIds = parseParentIds(fields[i + 1]);
       const waiters = waiting.get(id);
       waiting.delete(id);
+      if (waiters !== undefined && waiters.size > 1) {
+        dropRedundant(waiters, found, walkPositions);
+      }
       if (matches.has(id)) {
         for (const [match, path] of waiters ?? []) {
           found.get(match)?.set(id, path);
         }
         found.set(id, new Map());
+        walkPositions.set(id, walkPositions.size);
         parentIds.forEach((parentId, index) => {
           addPaths(waiting, parentId, [[id, [index]]]);
         });
@@ -134,6 +140,36 @@ export async function readMatchGraph(
 
 /** Commit → the parent indices its path took at the match and at each hidden merge. */
 type Paths = Map<string, readonly number[]>;
+
+/** Drops the waiting matches that reach another one: what they would find from here, that one finds too. */
+function dropRedundant(waiters: Paths, found: ReadonlyMap<string, Paths>, walkPositions: ReadonlyMap<string, number>): void {
+  const matches = [...waiters.keys()];
+  for (const match of matches) {
+    if (matches.some((other) => other !== match && reaches(match, other, found, walkPositions))) {
+      waiters.delete(match);
+    }
+  }
+}
+
+/** Whether `to` is a matching ancestor of `from`, along the links found so far. */
+function reaches(from: string, to: string, found: ReadonlyMap<string, Paths>, walkPositions: ReadonlyMap<string, number>): boolean {
+  // A link only leads further down the walk: matches walked after `to` can't lead to it.
+  const limit = walkPositions.get(to) ?? -1;
+  const seen = new Set([from]);
+  const stack = [from];
+  for (let match = stack.pop(); match !== undefined; match = stack.pop()) {
+    for (const parent of found.get(match)?.keys() ?? []) {
+      if (parent === to) {
+        return true;
+      }
+      if ((walkPositions.get(parent) ?? Infinity) < limit && !seen.has(parent)) {
+        seen.add(parent);
+        stack.push(parent);
+      }
+    }
+  }
+  return false;
+}
 
 /** Keeps each commit's first-parent-most path. */
 function addPaths(waiting: Map<string, Paths>, commit: string, paths: Iterable<readonly [string, readonly number[]]>): void {
