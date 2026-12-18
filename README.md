@@ -77,8 +77,8 @@ IDEA Keybindings keymap does) can win, since VS Code orders extension keybinding
 in your keybindings.json, which always wins:
 
 ```json
-{ "key": "f7", "command": "gitGraphSidebar.nextChange", "when": "isInDiffEditor && gitGraphSidebar.diffActive" },
-{ "key": "shift+f7", "command": "gitGraphSidebar.previousChange", "when": "isInDiffEditor && gitGraphSidebar.diffActive" }
+{ "key": "f7", "command": "gitGraphSidebar.nextChange", "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/" },
+{ "key": "shift+f7", "command": "gitGraphSidebar.previousChange", "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/" }
 ```
 
 ## Requirements

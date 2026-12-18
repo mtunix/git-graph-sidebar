@@ -900,9 +900,10 @@ async function cursorReaches(editor: vscode.TextEditor, line: number): Promise<v
   assert.ok(await waitFor(() => editor.selection.active.line === line), `cursor on ${String(editor.selection.active.line)}, not ${String(line)}`);
 }
 
-/** Whether the active editor title comes to show the ↑/↓ buttons (`shown`) or not. */
-async function waitForChangeButtons(shown: boolean): Promise<boolean> {
-  const query = "document.querySelector('.editor-group-container.active .editor-actions .codicon-arrow-down') !== null";
+/** Whether the title of the active editor group, or of the other one, comes to show the ↑/↓ buttons (`shown`) or not. */
+async function waitForChangeButtons(shown: boolean, group: 'active' | 'inactive' = 'active'): Promise<boolean> {
+  const container = group === 'active' ? '.editor-group-container.active' : '.editor-group-container:not(.active)';
+  const query = `document.querySelector('${container} .editor-actions .codicon-arrow-down') !== null`;
   for (let tries = 0; tries < 20; tries++) {
     if ((await evaluate(query)) === shown) {
       return true;
@@ -915,6 +916,7 @@ async function waitForChangeButtons(shown: boolean): Promise<boolean> {
 // Real key presses: only the keybinding service evaluates the `when` clauses.
 async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
   const repo = await FixtureRepo.create();
+  const editorSettings = vscode.workspace.getConfiguration('workbench.editor');
   try {
     const parent = await repo.commit('add', { files: { 'a.txt': TEN_LINES, 'b.txt': TEN_LINES } });
     const hash = await repo.commit('edit', {
@@ -969,7 +971,19 @@ async function f7StepsOnlyInExtensionDiffs(): Promise<void> {
       focused = await evaluate('document.activeElement?.className');
     }
     assert.equal(focused, 'diff-review-row', 'F7 did not reach VS Code in a diff of another scheme');
+
+    // Inactive groups show editor actions only with this setting.
+    await editorSettings.update('alwaysShowEditorActions', true, vscode.ConfigurationTarget.Global);
+    await openDiff(toDiffRequest(repo.path, { commit: hash, base: parent, parents: [parent] }, { status: 'M', path: 'a.txt' }, true), {
+      viewColumn: vscode.ViewColumn.Beside,
+    });
+    assert.ok(await waitForChangeButtons(true), 'no change buttons in the title of an extension diff beside a diff of another scheme');
+    assert.ok(await waitForChangeButtons(false, 'inactive'), "change buttons in the title of another group's diff of another scheme");
+    await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
+    assert.ok(await waitForChangeButtons(false), 'change buttons in the title of a diff of another scheme beside an extension diff');
+    assert.ok(await waitForChangeButtons(true, 'inactive'), 'no change buttons in the title of an extension diff in an inactive group');
   } finally {
+    await editorSettings.update('alwaysShowEditorActions', undefined, vscode.ConfigurationTarget.Global);
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await repo.dispose();
   }

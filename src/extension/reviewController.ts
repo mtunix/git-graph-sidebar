@@ -22,8 +22,6 @@ import { diffSideUri, openDiff, rangeName } from './openDiff';
 import { gitApi, isOpenRepository } from './repositories';
 
 const HINT_MS = 3000;
-/** Context key of the keybindings and title buttons: the active tab is one of this extension's diffs. */
-const DIFF_ACTIVE_KEY = 'gitGraphSidebar.diffActive';
 
 type ReviewedChanges = ComparedFiles & {
   readonly repositoryRoot: string;
@@ -68,7 +66,6 @@ export class ReviewController implements vscode.Disposable {
   });
 
   private shown: ShownFile | undefined = shownFile(undefined);
-  private diffActive: boolean | undefined;
   private readonly positionEmitter = new vscode.EventEmitter<ReviewPosition | undefined>();
   readonly onDidChangePosition = this.positionEmitter.event;
   private readonly tabListeners = [
@@ -80,9 +77,7 @@ export class ReviewController implements vscode.Disposable {
     }),
   ];
 
-  constructor(private readonly log: vscode.LogOutputChannel) {
-    this.updateDiffActive();
-  }
+  constructor(private readonly log: vscode.LogOutputChannel) {}
 
   /** The file of the active diff of this extension, or of the last one while its tab stays open. */
   get position(): ReviewPosition | undefined {
@@ -118,21 +113,10 @@ export class ReviewController implements vscode.Disposable {
   }
 
   private updatePosition(): void {
-    this.updateDiffActive();
     const shown = shownFile(this.shown);
     if (!sameDiff(shown, this.shown)) {
       this.shown = shown;
       this.positionEmitter.fire(shown?.position);
-    }
-  }
-
-  private updateDiffActive(): void {
-    const active = extensionDiff(vscode.window.tabGroups.activeTabGroup.activeTab?.input) !== undefined;
-    if (active !== this.diffActive) {
-      this.diffActive = active;
-      void vscode.commands.executeCommand('setContext', DIFF_ACTIVE_KEY, active).then(undefined, (error: unknown) => {
-        logError(this.log, error);
-      });
     }
   }
 

@@ -244,12 +244,12 @@
       "editor/title": [
         {
           "command": "gitGraphSidebar.previousChange",
-          "when": "isInDiffEditor && gitGraphSidebar.diffActive",
+          "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/",
           "group": "navigation@1"
         },
         {
           "command": "gitGraphSidebar.nextChange",
-          "when": "isInDiffEditor && gitGraphSidebar.diffActive",
+          "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/",
           "group": "navigation@2"
         }
       ],
@@ -280,11 +280,11 @@
         },
         {
           "command": "gitGraphSidebar.nextChange",
-          "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+          "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
         },
         {
           "command": "gitGraphSidebar.previousChange",
-          "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+          "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
         },
         {
           "command": "gitGraphSidebar.copyCommitHash",
@@ -422,22 +422,22 @@
       {
         "command": "gitGraphSidebar.nextChange",
         "key": "f7",
-        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+        "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
       },
       {
         "command": "gitGraphSidebar.previousChange",
         "key": "shift+f7",
-        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+        "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
       },
       {
         "command": "gitGraphSidebar.nextChange",
         "key": "alt+f5",
-        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+        "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
       },
       {
         "command": "gitGraphSidebar.previousChange",
         "key": "shift+alt+f5",
-        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
+        "when": "isInDiffEditor && diffEditorOriginalUri =~ /^git-graph-sidebar:/"
       },
       {
         "command": "gitGraphSidebar.showHover",

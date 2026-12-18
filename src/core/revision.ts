@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { isChangesDirection, isObjectName, type ChangesDirection, type FileChange } from '../protocol';
 import { runGitBytes } from './git';
 
-/** Also declared as the `onFileSystem:` activation event in package.json, so restored diff tabs activate us. */
+/** Also in package.json: the `onFileSystem:` activation event, so restored diff tabs activate us, and the `when` clauses of
+ * the change buttons and keys, which match it on the left side every diff of ours has. */
 export const REVISION_SCHEME = 'git-graph-sidebar';
 
 /** A file as of a revision; no revision means the file does not exist on that side (empty document). */
