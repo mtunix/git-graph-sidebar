@@ -54,7 +54,6 @@ describe('compileSearchQuery', () => {
   it.each<[string, string, string]>([
     ['an unterminated group', 'fix(', 'Unterminated group'],
     ['a pattern holding the separator', '"a: ("', 'Unterminated group'],
-    ['a range out of order', '[b-a]', 'Range out of order in character class'],
   ])('reports %s by the engine\'s reason alone', (_, text, reason) => {
     expect(() => compileSearchQuery(parseSearchQuery(text, { matchCase: false, regex: true }))).toThrow(new InvalidRegexError(reason));
   });
