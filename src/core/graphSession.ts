@@ -376,6 +376,9 @@ export class GraphSession {
         if (selected === undefined) {
           throw new Error('No commit is selected for compare');
         }
+        if (request.hash === selected) {
+          return;
+        }
         // The ancestor is left; of unrelated commits, the one picked first.
         const left = (await isAncestor(this.options.gitPath, this.options.repositoryRoot, request.hash, selected, this.lifetime.signal)) ? request.hash : selected;
         await this.compare(left, left === selected ? request.hash : selected);

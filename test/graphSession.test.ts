@@ -1893,6 +1893,14 @@ describe('GraphSession', () => {
         expect(messages).toEqual([]);
       });
 
+      it('compares nothing, and keeps the mark, when compared with the selected commit itself', async () => {
+        await session.handle({ type: 'selectForCompare', hash: first });
+
+        await session.handle({ type: 'compareWithSelected', hash: first });
+
+        expect(messages).toEqual([{ type: 'compareSelection', hash: first }]);
+      });
+
       it('clears the mark when a ref moves', async () => {
         await session.handle(ready);
         await session.handle({ type: 'selectForCompare', hash: first });
