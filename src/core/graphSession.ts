@@ -139,9 +139,9 @@ export class GraphSession {
   private lastSearch: SearchInput | undefined;
   // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
-  /** By left commit, until the repository changes. */
+  /** By left commit, until `forgetWorkingTree`. */
   private readonly workingTreeLists = new Map<string, Promise<ComparedFiles>>();
-  /** Counts repository changes: a working-tree list read before the latest one is stale. */
+  /** Counts `forgetWorkingTree` calls: a working-tree list read before the latest one is stale. */
   private workingTreeVersion = 0;
   private comparison: PinnedComparison | undefined;
   private selectedForCompare: string | undefined;
@@ -180,9 +180,10 @@ export class GraphSession {
     await this.untilDisposed(this.dispatch(request));
   }
 
-  /** The Refresh button: reloads the history. */
+  /** The Refresh button: reloads the history, lists a working-tree Comparison anew. */
   refresh(): Promise<void> {
-    return this.untilDisposed(this.reload());
+    this.forgetWorkingTree();
+    return this.untilDisposed(Promise.all([this.reload(), this.relistComparison()]).then(() => undefined));
   }
 
   /** Reloads the history as deep as loaded, with these changes rows. */
@@ -193,8 +194,7 @@ export class GraphSession {
 
   /** Built-in Git saw the repository change; reloads the history when a ref moved, lists a working-tree Comparison anew. */
   repositoryChanged(): Promise<void> {
-    this.workingTreeVersion++;
-    this.workingTreeLists.clear();
+    this.forgetWorkingTree();
     return this.untilDisposed(Promise.all([this.reloadIfRefsMoved(), this.relistComparison()]).then(() => undefined));
   }
 
@@ -398,6 +398,7 @@ export class GraphSession {
     const { gitPath, repositoryRoot } = this.options;
     const [leftSubject = '', rightSubject = ''] = await readSubjects(gitPath, repositoryRoot, right === undefined ? [left] : [left, right], this.lifetime.signal);
     const row: ComparisonRow = right === undefined ? { left, leftSubject } : { left, right, leftSubject, rightSubject };
+    this.forgetWorkingTree();
     this.comparison = { row, listed: undefined };
     this.host.post({ type: 'comparison', row });
   }
@@ -417,6 +418,12 @@ export class GraphSession {
       watched.listed = files;
     }
     this.host.post({ type: 'commitFiles', left, files });
+  }
+
+  /** A working-tree list read before now is stale. */
+  private forgetWorkingTree(): void {
+    this.workingTreeVersion++;
+    this.workingTreeLists.clear();
   }
 
   private async relistComparison(): Promise<void> {

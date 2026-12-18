@@ -1966,6 +1966,33 @@ describe('GraphSession', () => {
         expect(messages.filter((message) => message.type === 'comparison')).toEqual([{ type: 'comparison', row: { left: first, leftSubject: 'first' } }]);
       });
 
+      it('keeps the comparison through Refresh', async () => {
+        await session.handle(ready);
+        await session.handle({ type: 'compareWithWorkingTree', hash: first });
+
+        await session.refresh();
+        messages.length = 0;
+        await session.handle(ready);
+
+        expect(messages.filter((message) => message.type === 'comparison')).toEqual([{ type: 'comparison', row: { left: first, leftSubject: 'first' } }]);
+      });
+
+      it('keeps the comparison through a fetch that moves a remote-tracking ref', async () => {
+        await repo.addRemote('origin');
+        await repo.push('origin', 'main');
+        await repo.git('update-ref', 'refs/remotes/origin/main', first);
+        await session.handle(ready);
+        await session.handle({ type: 'compareWithWorkingTree', hash: first });
+        await repo.git('fetch', '--quiet', 'origin');
+
+        await session.repositoryChanged();
+        expect(messages.at(-1)).toMatchObject({ type: 'rows' });
+        messages.length = 0;
+        await session.handle(ready);
+
+        expect(messages.filter((message) => message.type === 'comparison')).toEqual([{ type: 'comparison', row: { left: first, leftSubject: 'first' } }]);
+      });
+
       it('closes the comparison', async () => {
         await session.handle({ type: 'compareWithWorkingTree', hash: first });
         await session.handle({ type: 'closeComparison' });
@@ -2033,6 +2060,27 @@ describe('GraphSession', () => {
         expect(messages).toEqual([
           { type: 'commitFiles', left: head, files: [expect.objectContaining({ path: 'mod.txt' }), { status: 'A', path: 'new.txt' }] },
         ]);
+      });
+
+      it('lists the files again on Refresh, without a repository change', async () => {
+        await session.handle({ type: 'expandCommit', left: head });
+        await writeFile(join(repo.path, 'new.txt'), 'n\n');
+        messages.length = 0;
+
+        await session.refresh();
+
+        expect(messages.filter((message) => message.type === 'commitFiles')).toEqual([{ type: 'commitFiles', left: head, files: [{ status: 'A', path: 'new.txt' }] }]);
+      });
+
+      it('lists the files anew once compared again, without a repository change', async () => {
+        await session.handle({ type: 'expandCommit', left: head });
+        await writeFile(join(repo.path, 'new.txt'), 'n\n');
+        await session.handle({ type: 'compareWithWorkingTree', hash: head });
+        messages.length = 0;
+
+        await session.handle({ type: 'expandCommit', left: head });
+
+        expect(messages).toEqual([{ type: 'commitFiles', left: head, files: [{ status: 'A', path: 'new.txt' }] }]);
       });
 
       it('posts nothing on a repository change that leaves the files as listed', async () => {
