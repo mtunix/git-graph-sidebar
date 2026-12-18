@@ -8,7 +8,7 @@ import type { GraphViewProvider } from '../../src/extension/graphViewProvider';
 import { openDiff } from '../../src/extension/openDiff';
 import type { GitExtension } from '../../src/extension/vendor/git';
 import { FixtureRepo, TEN_LINES } from '../fixture';
-import { bringWindowToFront, clickAt, evaluate, evaluateInView, pressFunctionKey, pressKey, pressNamedKey } from './devtools';
+import { bringWindowToFront, clickAt, evaluate, evaluateInView, pressEnter, pressFunctionKey, pressKey, pressNamedKey } from './devtools';
 
 async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -353,13 +353,19 @@ async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Pr
     await clickMenuItem('Compare with Selected');
     await viewReaches(`${comparison}?.textContent === '${short(base)} ↔ ${short(head)}'`, 'ancestor not compared left');
     await viewReaches(`!${headRow}.getAttribute('aria-label').includes('selected for compare')`, 'mark kept once compared');
+    const boxes = `[${comparison}, ...${comparison}.querySelectorAll('.compare-icon, .subject, .row-action')].map((e) => e.getBoundingClientRect())`;
+    assert.equal(
+      await evaluateInView(`(([row, icon, title, close]) => row.height === 22 && icon.right <= title.left && title.right <= close.left)(${boxes})`),
+      true,
+      'comparison row not one 22px line of icon, title and close button',
+    );
 
     await openRowMenu(headRow);
     await clickMenuItem('Compare with Working Tree');
     await viewReaches(`${comparison}?.textContent === '${short(head)} ↔ Working Tree'`, 'working-tree comparison not shown');
     await evaluateInView(`${comparison}.click()`);
     await viewReaches(`${filesUnder(comparison)} === 'w1.txt,w2.txt,w3.txt'`, 'comparison not expanded to its files, untracked included');
-    const tree = "view.querySelector('.comparison [role=tree]')";
+    const tree = "view.querySelector('.comparison-pane [role=tree]')";
     await viewReaches(`(${tree}.focus(), view.activeElement === ${tree} && ${tree}.querySelector('.row.focused') === ${comparison})`, 'comparison row not focused');
     await pressFunctionKey(7);
 
@@ -367,7 +373,7 @@ async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Pr
     const w1 = await visibleEditor(onDisk('w1.txt'));
     await cursorReaches(w1, 2);
     assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, `w1.txt (${short(head)} ↔ Working Tree)`);
-    await viewReaches("view.querySelector('.comparison .row.current .name')?.textContent === 'w1.txt'", 'reviewed file not marked');
+    await viewReaches("view.querySelector('.comparison-pane .row.current .name')?.textContent === 'w1.txt'", 'reviewed file not marked');
     const edited = await w1.edit((edit) => {
       edit.replace(new vscode.Range(7, 0, 7, 2), 'L8');
     });
@@ -386,8 +392,10 @@ async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Pr
     const status = "[...document.querySelectorAll('.statusbar-item')].some((item) => item.textContent === 'End of comparison')";
     assert.ok(await waitFor(async () => (await evaluate(status)) === true), 'no End of comparison hint after the last file');
 
-    await evaluateInView(`${comparison}.querySelector('.row-action').click()`);
-    await viewReaches(`${comparison} === null`, 'comparison not closed');
+    const close = `${comparison}.querySelector('.row-action')`;
+    await viewReaches(`(${close}.focus(), view.hasFocus() && view.activeElement === ${close})`, 'close button not focused');
+    await pressEnter();
+    await viewReaches(`${comparison} === null`, 'Enter on the close button did not close the comparison');
   } finally {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     await repo.git('checkout', '--', 'w1.txt', 'w2.txt');

@@ -86,13 +86,18 @@ export function pressNamedKey(key: keyof typeof NAMED_KEYS): Promise<void> {
   return pressKey(key, key, NAMED_KEYS[key]);
 }
 
-/** A key press as the keyboard would send it; `key`, `code` and `keyCode` as in a DOM KeyboardEvent. Types no text. */
-export async function pressKey(key: string, code: string, keyCode: number, modifiers: KeyModifiers = {}): Promise<void> {
+/** Enter with the text it types: a focused button activates on its keypress. */
+export function pressEnter(): Promise<void> {
+  return pressKey('Enter', 'Enter', NAMED_KEYS.Enter, {}, '\r');
+}
+
+/** A key press as the keyboard would send it; `key`, `code` and `keyCode` as in a DOM KeyboardEvent. Types `text`, if any. */
+export async function pressKey(key: string, code: string, keyCode: number, modifiers: KeyModifiers = {}, text?: string): Promise<void> {
   // CDP modifier bits: Alt 1, Ctrl 2, Shift 8.
   const bits = (modifiers.alt === true ? 1 : 0) | (modifiers.ctrl === true ? 2 : 0) | (modifiers.shift === true ? 8 : 0);
   const event = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: bits };
   await send([
-    { method: 'Input.dispatchKeyEvent', params: { type: 'rawKeyDown', ...event } },
+    { method: 'Input.dispatchKeyEvent', params: text === undefined ? { type: 'rawKeyDown', ...event } : { type: 'keyDown', ...event, text } },
     { method: 'Input.dispatchKeyEvent', params: { type: 'keyUp', ...event } },
   ]);
 }

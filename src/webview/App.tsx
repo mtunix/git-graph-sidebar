@@ -237,7 +237,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           showSearchRequests.current?.(message);
           break;
         case 'comparison':
-          // A working-tree Comparison made again lists its files anew.
+          // Made again, a Comparison asks for its files anew: its working-tree side may have changed.
           if (message.row !== undefined) {
             requested.current.delete(filesKey(message.row));
           }
@@ -470,6 +470,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   };
 
   const onTreeKeyDown = (tree: TreeModel, event: KeyboardEvent): void => {
+    // A row's button handles its own Enter and Space.
+    if (event.target !== event.currentTarget) {
+      return;
+    }
     const action = treeKeyAction(event, tree.rows, tree.focusedIndex, expanded);
     if (action === undefined) {
       return;
@@ -680,7 +684,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       />
       {gitError?.nextPage === false && <GitError message={gitError.message} onRetry={retry} />}
       {comparison !== undefined && (
-        <div class="comparison">
+        <div class="comparison-pane">
           <VirtualList
             items={comparisonRows}
             rowHeight={SWIMLANE_HEIGHT}

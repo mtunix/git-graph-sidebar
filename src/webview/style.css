@@ -153,7 +153,7 @@ body {
 }
 
 /* Pinned above the graph; its files scroll within it past this height. */
-.comparison {
+.comparison-pane {
   display: flex;
   flex: none;
   flex-direction: column;
@@ -161,7 +161,7 @@ body {
   border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border));
 }
 
-.comparison > .rows {
+.comparison-pane > .rows {
   flex: 0 1 auto;
 }
 
