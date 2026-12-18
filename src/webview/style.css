@@ -316,6 +316,11 @@ body {
   outline-offset: -2px;
 }
 
+.rows-content:focus > .row.focused.current-match {
+  outline-width: 2px;
+  outline-offset: -2px;
+}
+
 /* Like the SCM views' inline actions. */
 .row-action {
   flex: none;
