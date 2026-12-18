@@ -275,6 +275,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     }
   }, [vscode, hovered, details]);
   const hoveredDetails = hovered === undefined ? undefined : details.get(hovered);
+  const hoverShown = hover.target !== undefined && hoveredDetails !== undefined;
 
   /** `parent` undefined: the first parent. */
   const chooseParent = (hash: string, parent: string | undefined): void => {
@@ -336,9 +337,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     }
   };
 
-  // Anywhere in the view: in the search box, or on a result being reviewed.
+  // Anywhere in the view: in the search box, or on a result being reviewed. A shown hover card's own listener takes Escape.
   const clearSearchOnEscape = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !hasModifier(event) && search.text !== '') {
+    if (event.key === 'Escape' && !hasModifier(event) && search.text !== '' && !hoverShown) {
       changeSearch({ ...search, text: '' });
     }
   };
@@ -384,7 +385,17 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
     }
   }, [pendingReveal, filtering]);
 
+  // Show in Graph unmounts Filter's results, and the focus with them.
+  const focusGraph = useRef(false);
+  useEffect(() => {
+    if (focusGraph.current && !filtering && graphElement.current !== null) {
+      focusGraph.current = false;
+      graphElement.current.focus();
+    }
+  });
+
   const showInGraph = (hash: string): void => {
+    focusGraph.current = true;
     changeSearchMode('highlight');
     // A search sent after the reveal would drop it.
     flushSearch.current?.();
@@ -404,6 +415,10 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       direction: event.shiftKey ? 'previous' : 'next',
       ...(revealed === undefined ? {} : { from: revealed.key }),
     });
+  };
+
+  const closeComparison = (): void => {
+    vscode.postMessage({ type: 'closeComparison' });
   };
 
   const loadNextPage = useCallback(() => {
@@ -475,7 +490,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       return;
     }
     const action = treeKeyAction(event, tree.rows, tree.focusedIndex, expanded);
-    if (action === undefined) {
+    if (action === undefined || (action.kind === 'showInGraph' && !filtering)) {
       return;
     }
     event.preventDefault();
@@ -497,6 +512,12 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         break;
       case 'review':
         startReview(action.owner, action.path);
+        break;
+      case 'showInGraph':
+        showInGraph(action.hash);
+        break;
+      case 'closeComparison':
+        closeComparison();
         break;
     }
   };
@@ -571,9 +592,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         onToggle={() => {
           toggle(ownerKey(row.comparison));
         }}
-        onClose={() => {
-          vscode.postMessage({ type: 'closeComparison' });
-        }}
+        onClose={closeComparison}
       />
     ) : row.kind === 'changes' ? (
       <ChangesItem
@@ -611,6 +630,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           hover.enterRow(row.commit, event.currentTarget);
         }}
         onMouseLeave={hover.leave}
+        aria-keyshortcuts={filtering ? 'Control+Enter Meta+Enter' : undefined}
       >
         {'graph' in row.commit && <Graph graph={row.commit.graph} />}
         {row.commit.hash === selectedForCompare && <span class="codicon codicon-git-compare compare-mark" title={strings.selectedForCompare} />}
@@ -630,6 +650,8 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
           <button
             type="button"
             class="row-action"
+            // The row's Ctrl+Enter: a tree is one Tab stop.
+            tabIndex={-1}
             title={strings.showInGraph}
             aria-label={strings.showInGraph}
             onClick={(event) => {
@@ -870,6 +892,7 @@ function ComparisonItem({
       expanded={expanded}
       title={comparisonSides(row, strings).join('\n')}
       data-vscode-context={JSON.stringify({ preventDefaultContextMenuItems: true })}
+      aria-keyshortcuts="Delete"
       onClick={onToggle}
     >
       <span class="codicon codicon-git-compare compare-icon" />
@@ -877,6 +900,8 @@ function ComparisonItem({
       <button
         type="button"
         class="row-action"
+        // The row's Delete: a tree is one Tab stop.
+        tabIndex={-1}
         title={strings.closeComparison}
         aria-label={strings.closeComparison}
         onClick={(event) => {

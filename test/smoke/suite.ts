@@ -359,13 +359,17 @@ async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Pr
       true,
       'comparison row not one 22px line of icon, title and close button',
     );
+    assert.equal(await evaluateInView(`${comparison}.querySelector('.row-action').tabIndex`), -1, 'close button is a Tab stop');
+    const tree = "view.querySelector('.comparison-pane [role=tree]')";
+    await viewReaches(`(${tree}.focus(), view.hasFocus() && ${tree}.querySelector('.row.focused') === ${comparison})`, 'comparison row not focused');
+    await pressKey('Delete', 'Delete', 46);
+    await viewReaches(`${comparison} === null`, 'Delete on the comparison row did not close it');
 
     await openRowMenu(headRow);
     await clickMenuItem('Compare with Working Tree');
     await viewReaches(`${comparison}?.textContent === '${short(head)} ↔ Working Tree'`, 'working-tree comparison not shown');
     await evaluateInView(`${comparison}.click()`);
     await viewReaches(`${filesUnder(comparison)} === 'w1.txt,w2.txt,w3.txt'`, 'comparison not expanded to its files, untracked included');
-    const tree = "view.querySelector('.comparison-pane [role=tree]')";
     await viewReaches(`(${tree}.focus(), view.activeElement === ${tree} && ${tree}.querySelector('.row.focused') === ${comparison})`, 'comparison row not focused');
     await pressFunctionKey(7);
 
@@ -421,11 +425,13 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     const result = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'needle old')?.parentElement";
     await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result} !== undefined`, 'results not listed');
     await viewReaches(`view.querySelectorAll('.row-action').length === 2 && ${result}.querySelector('svg.graph') !== null`, 'results not drawn as a graph');
+    assert.equal(await evaluateInView("[...view.querySelectorAll('.row-action')].every((button) => button.tabIndex === -1)"), true, 'Show in Graph is a Tab stop');
 
     await evaluateInView(`${result}.querySelector('.row-action').click()`);
 
     const currentMatch = "view.querySelector('.row.current-match .subject')?.textContent";
     await viewReaches(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${currentMatch} === 'needle old'`, 'result not shown in graph');
+    await viewReaches(`view.activeElement === ${TREE} && ${FOCUSED_ROW}?.querySelector('.subject').textContent === 'needle old'`, 'shown row not focused in the graph');
     await viewReaches(`view.querySelectorAll('.row.match').length === 2 && ${subjectListed('between')}`, 'graph not highlighting matches');
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
     await viewReaches(`${currentMatch} === 'needle new'`, 'Enter did not wrap to the first match');
@@ -437,6 +443,13 @@ async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promi
     await viewReaches(`${result}?.querySelector('svg.graph') != null`, 'results not drawn as a graph after switching back to Filter');
     await evaluateInView(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await viewReaches("view.querySelector('.rows').scrollTop === 200", 'Escape did not restore the scroll from before the search');
+
+    await typeSearch('needle old');
+    await viewReaches(`${result}?.querySelector('svg.graph') != null`, 'result not listed');
+    await focusTree();
+    await viewReaches(`${FOCUSED_ROW} === ${result}`, 'result row not focused');
+    await pressKey('Enter', 'Enter', 13, { ctrl: true });
+    await viewReaches(`${currentMatch} === 'needle old' && view.activeElement === ${TREE} && ${FOCUSED_ROW}?.querySelector('.subject').textContent === 'needle old'`, 'Ctrl+Enter did not show the result in the graph');
   } finally {
     await evaluateInView(`${filterToggle}.getAttribute('aria-pressed') === 'false' && ${filterToggle}.click()`);
     await typeSearch('');
@@ -630,6 +643,23 @@ async function aPressOnARowOpensNoHoverCard(repo: FixtureRepo): Promise<void> {
   assert.equal(await evaluateInView("view.querySelector('.hover') === null"), true, 'pressed row opened a hover card');
   await mouse('click'); // Collapses the row again.
   await mouse('mouseleave');
+
+  // Escape on the search box: a shown card takes the first.
+  const box = "view.querySelector('.search-field input')";
+  const escape = (): Promise<unknown> => evaluateInView(`${box}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  try {
+    await evaluateInView(`(${box}.value = 'hover me', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+    await viewReaches(`${row}?.querySelector('.row-action') != null`, 'commit not filtered');
+    await mouse('mouseenter');
+    await viewReaches("view.querySelector('.hover') !== null", 'resting pointer opened no hover card');
+    await escape();
+    await viewReaches(`view.querySelector('.hover') === null && ${box}.value === 'hover me'`, 'first Escape did not only close the hover card');
+    await escape();
+    await viewReaches(`${box}.value === ''`, 'second Escape did not clear the search');
+  } finally {
+    await mouse('mouseleave');
+    await evaluateInView(`(${box}.value = '', ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+  }
 }
 
 // Real key presses; the tree keeps DOM focus while its focused row leaves the rendered window.
@@ -777,8 +807,9 @@ async function searchFitsDailyUse(repo: FixtureRepo): Promise<void> {
     await viewReaches(`${row('find me elsewhere')} !== undefined && ${hint} === null`, 'search did not follow the ref filter to All');
     await graphExtension().exports.handleMessage({ type: 'setRefFilter', filter: 'auto' });
     await viewReaches(narrow, 'search did not follow the ref filter back to Auto');
-    await evaluateInView(`${hint}.click()`);
+    await evaluateInView(`(${hint}.focus(), ${hint}.click())`);
     await viewReaches(`${row('find me elsewhere')} !== undefined && ${hint} === null`, 'other branch not searched');
+    assert.equal(await evaluateInView(`view.activeElement === ${box}`), true, 'focus not back in the search box');
 
     assert.ok((await openRowMenu(row('find me elsewhere'))).includes('Copy Commit Message'), 'no commit menu on a search result');
     await pressKey('Escape', 'Escape', 27);

@@ -18,12 +18,13 @@ Still read-only. It won't rebase anything behind your back.
 - **Compare** two commits: **Select for Compare** on one row, **Compare with Selected** on another; or a commit with
   your files: **Compare with Working Tree**. The comparison stays pinned above the graph; expand it for the changed
   files, untracked ones included, diffed and stepped through with `F7` like a commit's. The working-tree side is the
-  file itself, editable, and the list follows your changes.
+  file itself, editable, and the list follows your changes. `Delete` on the comparison row closes it.
 - **Ref filter**: draw only the current branch, its upstream and base (Auto), every ref (All), or the branches and tags
   you pick.
 - **Search** commits by hash, message, author or committer, with match case and regular expressions.
   - **Highlight** marks matches in the graph; `Enter` / `Shift+Enter` jump between them.
-  - **Filter** shows only the matches, as a graph of their own; **Show in Graph** jumps back to a commit.
+  - **Filter** shows only the matches, as a graph of their own; **Show in Graph** (`Ctrl+Enter`, macOS `Cmd+Enter`)
+    jumps back to a commit.
   - **Search all branches** looks past the ref filter.
   - `↑` / `↓` recall earlier searches; `Esc` or the **Clear Search** button clears.
 - **File history**: **Open File History in Git Graph** on a file or folder (Explorer, editor, editor tab) filters the

@@ -59,6 +59,10 @@ describe('treeKeyAction', () => {
     ['Alt+Enter does nothing', key('Enter', { altKey: true }), 2, undefined],
     ['Meta+→ does nothing', key('ArrowRight', { metaKey: true }), 4, undefined],
     ['Enter without a focused row does nothing', key('Enter'), -1, undefined],
+    ['Ctrl+Enter on a commit shows it in the graph', key('Enter', { ctrlKey: true }), 4, { kind: 'showInGraph', hash: second.hash }],
+    ['Cmd+Enter on a commit shows it in the graph', key('Enter', { metaKey: true }), 1, { kind: 'showInGraph', hash: first.hash }],
+    ['Ctrl+Shift+Enter does nothing', key('Enter', { ctrlKey: true, shiftKey: true }), 4, undefined],
+    ['Ctrl+Enter on a file does nothing', key('Enter', { ctrlKey: true }), 2, undefined],
     ['other keys do nothing', key('a'), 2, undefined],
     ['→ on an expanded commit focuses its first tree row', key('ArrowRight'), 0, { kind: 'focus', index: 1 }, tree],
     ['→ on a folder focuses its first child', key('ArrowRight'), 1, { kind: 'focus', index: 2 }, tree],
@@ -85,6 +89,8 @@ describe('treeKeyAction', () => {
 
   const comparison = { left: first.hash, leftSubject: '1' };
   it.each<[string, KeyInput, number, ReadonlySet<string>, TreeAction | undefined]>([
+    ['Delete on the Comparison row closes it', key('Delete'), 0, new Set(), { kind: 'closeComparison' }],
+    ['Delete on a file of the Comparison does nothing', key('Delete'), 1, new Set([ownerKey(comparison)]), undefined],
     ['F7 on a file of the Comparison starts the review there', key('F7'), 1, new Set([ownerKey(comparison)]), { kind: 'review', owner: { left: first.hash }, path: 'a.txt' }],
   ])('%s', (_, input, focused, open, expected) => {
     const listed = flattenComparison(comparison, open, new Map([[ownerKey(comparison), [a]]]), 'list', true);

@@ -20,20 +20,29 @@ export type TreeAction =
   /** `key`: the `ownerKey` of a commit or changes row. */
   | { readonly kind: 'toggle'; readonly key: string }
   | { readonly kind: 'open'; readonly owner: FilesOwner; readonly path: string; readonly preview: boolean }
-  | { readonly kind: 'review'; readonly owner: FilesOwner; readonly path?: string };
+  | { readonly kind: 'review'; readonly owner: FilesOwner; readonly path?: string }
+  | { readonly kind: 'showInGraph'; readonly hash: string }
+  | { readonly kind: 'closeComparison' };
 
-/** VS Code's tree keys for the row at `focused` (-1: none); modified keys are left to VS Code's keybindings. */
+/** VS Code's tree keys for the row at `focused` (-1: none); other modified keys are left to VS Code's keybindings. */
 export function treeKeyAction(
   input: KeyInput,
   rows: readonly ViewRow<ListedCommit>[],
   focused: number,
   expanded: ReadonlySet<string>,
 ): TreeAction | undefined {
-  if (hasModifier(input) || rows.length === 0) {
+  if (rows.length === 0) {
     return undefined;
   }
   const { key } = input;
   const row = rows[focused];
+  // Ctrl or Cmd, as VS Code's Search view opens a result to the side.
+  if (key === 'Enter' && (input.ctrlKey || input.metaKey) && !input.shiftKey && !input.altKey) {
+    return row?.kind === 'commit' ? { kind: 'showInGraph', hash: row.commit.hash } : undefined;
+  }
+  if (hasModifier(input)) {
+    return undefined;
+  }
   const owner = expandable(row);
   const ownerExpanded = owner !== undefined && expanded.has(ownerKey(owner));
   switch (key) {
@@ -75,6 +84,8 @@ export function treeKeyAction(
         return { kind: 'review', owner: filesOwner(owner) };
       }
       return row?.kind === 'file' ? { kind: 'review', owner: filesOwner(row.owner), path: row.file.path } : undefined;
+    case 'Delete':
+      return row?.kind === 'comparison' ? { kind: 'closeComparison' } : undefined;
     default:
       return undefined;
   }

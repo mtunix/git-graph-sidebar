@@ -121,6 +121,8 @@ export function SearchBox({ input, results, history, onInput, mode, onModeChange
                   class="search-scope"
                   onClick={() => {
                     onInput({ ...input, allBranches: true });
+                    // The button goes with the hint.
+                    field.current?.focus();
                   }}
                 >
                   {strings.searchAllBranches}
