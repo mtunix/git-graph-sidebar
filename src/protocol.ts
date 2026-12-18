@@ -506,6 +506,7 @@ export const WEBVIEW_STRING_KEYS = [
   'renamedFrom',
   'graphLabel',
   'searchCommits',
+  'clearSearch',
   'matchCase',
   'useRegularExpression',
   'searching',

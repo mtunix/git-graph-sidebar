@@ -72,6 +72,16 @@ export function SearchBox({ input, results, history, onInput, mode, onModeChange
             recallOnArrow(event);
           }}
         />
+        {input.text !== '' && (
+          <IconButton
+            label={strings.clearSearch}
+            icon="close"
+            onClick={() => {
+              onInput({ ...input, text: '' });
+              field.current?.focus();
+            }}
+          />
+        )}
         <Toggle
           label={strings.matchCase}
           icon="case-sensitive"
@@ -129,16 +139,27 @@ function Toggle(props: {
   readonly onToggle: (pressed: boolean) => void;
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      class="search-toggle"
-      title={props.label}
-      aria-label={props.label}
-      aria-pressed={props.pressed}
+    <IconButton
+      label={props.label}
+      icon={props.icon}
+      pressed={props.pressed}
       onClick={() => {
         props.onToggle(!props.pressed);
       }}
-    >
+    />
+  );
+}
+
+function IconButton(props: {
+  readonly label: string;
+  /** Codicon name. */
+  readonly icon: string;
+  /** Absent on a button that toggles nothing. */
+  readonly pressed?: boolean;
+  readonly onClick: () => void;
+}): JSX.Element {
+  return (
+    <button type="button" class="search-toggle" title={props.label} aria-label={props.label} aria-pressed={props.pressed} onClick={props.onClick}>
       <span class={`codicon codicon-${props.icon}`} />
     </button>
   );

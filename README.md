@@ -21,7 +21,7 @@ Still read-only. It won't rebase anything behind your back.
   - **Highlight** marks matches in the graph; `Enter` / `Shift+Enter` jump between them.
   - **Filter** shows only the matches, as a graph of their own; **Show in Graph** jumps back to a commit.
   - **Search all branches** looks past the ref filter.
-  - `↑` / `↓` recall earlier searches; `Esc` clears.
+  - `↑` / `↓` recall earlier searches; `Esc` or the **Clear Search** button clears.
 - **File history**: **Open File History in Git Graph** on a file or folder (Explorer, editor, editor tab) filters the
   graph to the commits that touched it, as a `path:` search.
 - **Reveal Line in Git Graph** (editor menu): scrolls to the commit that last changed the cursor's line, expanded, its

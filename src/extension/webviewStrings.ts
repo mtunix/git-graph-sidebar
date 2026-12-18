@@ -16,6 +16,7 @@ export function webviewStrings(): WebviewStrings {
     renamedFrom: vscode.l10n.t('Renamed from {0}'),
     graphLabel: vscode.l10n.t('Git Graph'),
     searchCommits: vscode.l10n.t('Search commits'),
+    clearSearch: vscode.l10n.t('Clear Search'),
     matchCase: vscode.l10n.t('Match Case'),
     useRegularExpression: vscode.l10n.t('Use Regular Expression'),
     searching: vscode.l10n.t('Searching…'),

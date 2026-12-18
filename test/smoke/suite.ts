@@ -390,6 +390,35 @@ async function aRegexSearchMatchesInItsWorker(repo: FixtureRepo): Promise<void> 
   }
 }
 
+async function theClearButtonEmptiesTheSearch(repo: FixtureRepo): Promise<void> {
+  const box = "view.querySelector('.search-field input')";
+  const clear = `view.querySelector('.search-toggle[title="Clear Search"]')`;
+  const regexToggle = `view.querySelector('.search-toggle[title="Use Regular Expression"]')`;
+  const typeSearch = (text: string): Promise<unknown> =>
+    evaluateInView(`(${box}.value = ${JSON.stringify(text)}, ${box}.dispatchEvent(new Event('input', { bubbles: true })))`);
+  try {
+    await repo.commit('clear me');
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    await viewReaches(subjectListed('clear me'), 'commit not listed');
+    assert.equal(await evaluateInView(`${clear} === null`), true, 'clear button shown on an empty search');
+    await evaluateInView(`${regexToggle}.click()`);
+    await typeSearch('clear');
+    await viewReaches(`${clear} !== null`, 'no clear button on a search with text');
+
+    await evaluateInView(`(${clear}.focus(), ${clear}.click())`);
+
+    await viewReaches(
+      `${box}.value === '' && ${clear} === null && view.activeElement === ${box} && view.querySelector('.search-status') === null`,
+      'clear button did not empty the search and focus the box',
+    );
+    assert.equal(await evaluateInView(`${regexToggle}.getAttribute('aria-pressed')`), 'true', 'clearing turned the regex toggle off');
+  } finally {
+    await evaluateInView(`${regexToggle}.getAttribute('aria-pressed') === 'true' && ${regexToggle}.click()`);
+    await typeSearch('');
+  }
+}
+
 // Global state outlives the run, so the test sets each layout through its command.
 async function theTitleToggleNestsFilesUnderFolders(repo: FixtureRepo): Promise<void> {
   const scm = vscode.workspace.getConfiguration('scm');
@@ -915,6 +944,7 @@ export async function run(): Promise<void> {
     await searchFitsDailyUse(viewRepo);
     await showInGraphThenEnterMovesBetweenMatches(viewRepo);
     await aRegexSearchMatchesInItsWorker(viewRepo);
+    await theClearButtonEmptiesTheSearch(viewRepo);
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
     await aMergeRowComparesWithTheChosenParent(viewRepo);
