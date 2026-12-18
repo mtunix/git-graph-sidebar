@@ -197,9 +197,7 @@ describe('GraphSession search', () => {
 
     await session.handle(message);
 
-    const results = resultsOf(message.id);
-    expect(results).toMatchObject([{ rows: [], done: true }]);
-    expect(errorMessage(results[0])).toMatch(/^Invalid regular expression: /);
+    expect(resultsOf(message.id)).toMatchObject([{ rows: [], done: true, error: { invalidRegex: 'Unterminated group' } }]);
   });
 
   describe('with a regular expression that backtracks for minutes', () => {

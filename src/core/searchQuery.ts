@@ -63,6 +63,13 @@ export class RepeatedPrefixError extends Error {
   }
 }
 
+/** An invalid regular expression; `reason` is the engine's, without the pattern. */
+export class InvalidRegexError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
 const PREFIX = new RegExp(`^(${PREFIX_FIELDS.join('|')}):`, 'i');
 
 /** Whitespace separates terms; double quotes group words and keep a prefix literal. */
@@ -89,7 +96,7 @@ export function pathSearch(path: string): string | undefined {
   return /\s/.test(value) ? `path:"${value}"` : `path:${value}`;
 }
 
-/** Throws a RepeatedPrefixError, or a SyntaxError for an invalid regular expression. */
+/** Throws a RepeatedPrefixError or an InvalidRegexError. */
 export function compileSearchQuery(query: SearchQuery): CompiledSearch {
   const logTerms = new Map<LogPrefix, string>();
   const textTerms: (SearchTerm & { readonly field: TextField })[] = [];
@@ -106,8 +113,8 @@ export function compileSearchQuery(query: SearchQuery): CompiledSearch {
   const logArgs = toLogArgs(logTerms, query);
   if (query.regex) {
     const terms = textTerms.map(({ field, text }): RegexTerm => {
-      const pattern = new RegExp(text, query.matchCase ? '' : 'i');
-      const hashPattern = new RegExp(`^(?:${text})`, 'i');
+      const pattern = toRegExp(text, query.matchCase ? '' : 'i');
+      const hashPattern = toRegExp(`^(?:${text})`, 'i');
       return TERM_FIELDS[field].map((commitField) => ({ field: commitField, pattern: commitField === 'hash' ? hashPattern : pattern }));
     });
     return { logArgs, matching: { regex: true, terms } };
@@ -118,6 +125,19 @@ export function compileSearchQuery(query: SearchQuery): CompiledSearch {
     return (commit) => TERM_FIELDS[field].some((commitField) => (commitField === 'hash' ? hashMatches : matches)(commit[commitField]));
   });
   return { logArgs, matching: { regex: false, matches: (commit) => termMatchers.every((matches) => matches(commit)) } };
+}
+
+function toRegExp(source: string, flags: string): RegExp {
+  try {
+    return new RegExp(source, flags);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    // V8's message: `Invalid regular expression: /<source>/<flags>: <reason>`.
+    const separator = error.message.lastIndexOf(': ');
+    throw new InvalidRegexError(separator === -1 ? error.message : error.message.slice(separator + 2));
+  }
 }
 
 function isLogPrefix(field: SearchField): field is LogPrefix {

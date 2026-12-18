@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSearchQuery, pathSearch, type SearchTerm } from '../src/core/searchQuery';
+import { compileSearchQuery, InvalidRegexError, parseSearchQuery, pathSearch, type SearchTerm } from '../src/core/searchQuery';
 
 const plain = { matchCase: false, regex: false };
 
@@ -47,5 +47,15 @@ describe('pathSearch', () => {
 
   it.each(['src/a.ts', 'docs/a b.md', 'a\tb'])('reads back %j as its path', (path) => {
     expect(parseSearchQuery(pathSearch(path) ?? '', plain).terms).toEqual([{ field: 'path', text: path }]);
+  });
+});
+
+describe('compileSearchQuery', () => {
+  it.each<[string, string, string]>([
+    ['an unterminated group', 'fix(', 'Unterminated group'],
+    ['a pattern holding the separator', '"a: ("', 'Unterminated group'],
+    ['a range out of order', '[b-a]', 'Range out of order in character class'],
+  ])('reports %s by the engine\'s reason alone', (_, text, reason) => {
+    expect(() => compileSearchQuery(parseSearchQuery(text, { matchCase: false, regex: true }))).toThrow(new InvalidRegexError(reason));
   });
 });

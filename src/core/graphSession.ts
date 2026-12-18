@@ -35,7 +35,7 @@ import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type Comparison, type DiffRequest, type RangeComparison, type RevisionFile } from './revision';
 import { start, type ReviewPosition, type ReviewStart } from './reviewNavigator';
 import { readMatchGraph, searchHistory, type HistoryWalk } from './search';
-import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
+import { compileSearchQuery, InvalidRegexError, parseSearchQuery, RepeatedPrefixError, type CompiledSearch } from './searchQuery';
 
 export const DEFAULT_PAGE_SIZE = 200;
 /** Where doubling batches stop growing: each batch is one `appendRows`, which the view lays out at once. */
@@ -790,10 +790,10 @@ export class GraphSession {
         this.postSearchError(id, { repeatedPrefix: error.prefix });
         return;
       }
-      if (!(error instanceof SyntaxError)) {
+      if (!(error instanceof InvalidRegexError)) {
         throw error;
       }
-      this.postSearchError(id, { message: error.message });
+      this.postSearchError(id, { invalidRegex: error.reason });
       return;
     }
     const { gitPath, repositoryRoot, pageSize } = this.options;
