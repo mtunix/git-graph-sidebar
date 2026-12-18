@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GraphColor, type ChangesRow, type CommitRow, type FileChange, type RowGraph } from '../src/protocol';
-import { comparedOwner, filesKey, flattenResults, flattenRows, listedFiles, rowKey } from '../src/webview/rows';
+import { GraphColor, type ChangesRow, type CommitRow, type ComparisonRow, type FileChange, type RowGraph } from '../src/protocol';
+import { comparedOwner, filesKey, flattenComparison, flattenResults, flattenRows, listedFiles, ownerKey, rowKey } from '../src/webview/rows';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
 const first: CommitRow = { hash: '1'.repeat(40), subject: 'first', graph, refs: [], author: 'Ada Lovelace', authorDate: 0 };
@@ -88,6 +88,27 @@ describe('flattenResults', () => {
       { kind: 'commit', commit: result, position: 1 },
       { kind: 'file', owner: result, file: added, position: 1, setSize: 1 },
     ]);
+  });
+});
+
+describe('flattenComparison', () => {
+  const comparison: ComparisonRow = { left: first.hash, right: second.hash, leftSubject: 'first', rightSubject: 'second' };
+
+  it('puts the files of the expanded Comparison right below it', () => {
+    const key = ownerKey(comparison);
+    expect(flattenComparison(comparison, new Set([key]), new Map([[key, [added]]]), 'list', true)).toEqual([
+      { kind: 'comparison', comparison, position: 1 },
+      { kind: 'file', owner: comparison, file: added, position: 1, setSize: 1 },
+    ]);
+  });
+
+  it('keys a Comparison with the working tree apart from one with a commit, and from commits', () => {
+    const keys = [ownerKey(comparison), ownerKey({ left: first.hash }), ownerKey({ hash: first.hash })];
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it('addresses the Comparison by its sides alone', () => {
+    expect(comparedOwner(comparison, new Map())).toEqual({ left: first.hash, right: second.hash });
   });
 });
 

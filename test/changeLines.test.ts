@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readChangeLines } from '../src/core/changeLines';
 import { readCommitFiles } from '../src/core/commitFiles';
@@ -53,5 +55,12 @@ describe('readChangeLines', () => {
     const hash = await repo.commit('change', { files });
 
     expect(await changeLines(hash, path)).toEqual([1]);
+  });
+
+  it('starts each change of a working-tree file against a commit', async () => {
+    const hash = await repo.commit('add', { files: { 'a.txt': TEN_LINES } });
+    await writeFile(join(repo.path, 'a.txt'), TEN_LINES.replace('l4', 'L4').replace('l9', 'L9'));
+
+    expect(await readChangeLines('git', repo.path, { base: hash, direction: 'comparison' }, { status: 'M', path: 'a.txt' }, abort.signal)).toEqual([4, 9]);
   });
 });

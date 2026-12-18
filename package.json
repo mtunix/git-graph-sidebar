@@ -158,6 +158,21 @@
         "category": "%command.category%"
       },
       {
+        "command": "gitGraphSidebar.selectForCompare",
+        "title": "%command.selectForCompare%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.compareWithSelected",
+        "title": "%command.compareWithSelected%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "gitGraphSidebar.compareWithWorkingTree",
+        "title": "%command.compareWithWorkingTree%",
+        "category": "%command.category%"
+      },
+      {
         "command": "gitGraphSidebar.openFileAtRevision",
         "title": "%command.openFileAtRevision%",
         "category": "%command.category%"
@@ -229,12 +244,12 @@
       "editor/title": [
         {
           "command": "gitGraphSidebar.previousChange",
-          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar",
+          "when": "isInDiffEditor && gitGraphSidebar.diffActive",
           "group": "navigation@1"
         },
         {
           "command": "gitGraphSidebar.nextChange",
-          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar",
+          "when": "isInDiffEditor && gitGraphSidebar.diffActive",
           "group": "navigation@2"
         }
       ],
@@ -265,11 +280,11 @@
         },
         {
           "command": "gitGraphSidebar.nextChange",
-          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+          "when": "isInDiffEditor && gitGraphSidebar.diffActive"
         },
         {
           "command": "gitGraphSidebar.previousChange",
-          "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+          "when": "isInDiffEditor && gitGraphSidebar.diffActive"
         },
         {
           "command": "gitGraphSidebar.copyCommitHash",
@@ -281,6 +296,18 @@
         },
         {
           "command": "gitGraphSidebar.openCommitOnRemote",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.selectForCompare",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.compareWithSelected",
+          "when": "false"
+        },
+        {
+          "command": "gitGraphSidebar.compareWithWorkingTree",
           "when": "false"
         },
         {
@@ -327,6 +354,21 @@
           "command": "gitGraphSidebar.copyCommitMessage",
           "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",
           "group": "1_copy@2"
+        },
+        {
+          "command": "gitGraphSidebar.selectForCompare",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",
+          "group": "2_compare@1"
+        },
+        {
+          "command": "gitGraphSidebar.compareWithSelected",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit && compareWithSelected",
+          "group": "2_compare@2"
+        },
+        {
+          "command": "gitGraphSidebar.compareWithWorkingTree",
+          "when": "(webviewId == gitGraphSidebar.graph || webviewId == gitGraphSidebar.activityBarGraph) && webviewSection == commit",
+          "group": "2_compare@3"
         },
         {
           "command": "gitGraphSidebar.openFileAtRevision",
@@ -380,22 +422,22 @@
       {
         "command": "gitGraphSidebar.nextChange",
         "key": "f7",
-        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
       },
       {
         "command": "gitGraphSidebar.previousChange",
         "key": "shift+f7",
-        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
       },
       {
         "command": "gitGraphSidebar.nextChange",
         "key": "alt+f5",
-        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
       },
       {
         "command": "gitGraphSidebar.previousChange",
         "key": "shift+alt+f5",
-        "when": "isInDiffEditor && resourceScheme == git-graph-sidebar"
+        "when": "isInDiffEditor && gitGraphSidebar.diffActive"
       },
       {
         "command": "gitGraphSidebar.showHover",

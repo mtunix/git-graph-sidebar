@@ -35,5 +35,9 @@ export function webviewStrings(): WebviewStrings {
     showInGraph: vscode.l10n.t('Show in Graph'),
     compareWithParent: vscode.l10n.t('Compare with Parent'),
     parentOption: vscode.l10n.t('Parent {0} ({1})'),
+    comparison: vscode.l10n.t('Comparison'),
+    workingTree: vscode.l10n.t('Working Tree'),
+    closeComparison: vscode.l10n.t('Close Comparison'),
+    selectedForCompare: vscode.l10n.t('selected for compare'),
   };
 }

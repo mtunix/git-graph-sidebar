@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { isChangesDirection, isObjectName, type ChangesDirection, type FileChange } from '../protocol';
 import { runGitBytes } from './git';
 
@@ -12,14 +13,29 @@ export interface RevisionFile {
   readonly path: string;
   /** The commit whose diff shows this empty side; change stepping finds the commit of a deleted file's diff by it. */
   readonly commit?: string;
-  /** The changes row whose range the diff shows, on its right side; change stepping compares against `base` then. */
-  readonly direction?: ChangesDirection;
+  /** The range whose diff shows this file, on its right side; change stepping compares against `base` then. */
+  readonly direction?: RangeKind;
   /** On the right side of a range's diff, or of a merge's against a parent other than its first. */
   readonly base?: string;
+  /** On either revision side of a Comparison with the working tree; `base` names its left commit. */
+  readonly workingTree?: true;
 }
 
-/** What a diff compares: a commit against one of its parents, or a changes row's range, its tip against the merge base. */
-export type Comparison = CommitComparison | RangeComparison;
+/** The working-tree copy of a file: the right side of a Comparison with the working tree. */
+export interface WorkingTreeFile {
+  readonly absolutePath: string;
+}
+
+/** What a diff compares: a commit against one of its parents, or a range: a changes row's tip against the merge base, or
+ * the Comparison row's right side against its left. */
+export type Comparison = CommitComparison | RangeComparison | WorkingTreeComparison;
+
+/** A changes row's direction, or the Comparison row. */
+export type RangeKind = ChangesDirection | 'comparison';
+
+function isRangeKind(value: unknown): value is RangeKind {
+  return value === 'comparison' || isChangesDirection(value);
+}
 
 export interface CommitComparison {
   readonly commit: string;
@@ -31,19 +47,27 @@ export interface CommitComparison {
 }
 
 export interface RangeComparison {
-  /** The range's tip. */
+  /** The tip, or the Comparison's right commit. */
   readonly commit: string;
-  /** The merge base. */
+  /** The merge base, or the Comparison's left commit. */
   readonly base: string;
-  readonly direction: ChangesDirection;
+  readonly direction: RangeKind;
   readonly parents?: undefined;
 }
 
-/** A diff for the host to open: `left` is the base's side, `right` the commit's. */
+/** The Comparison row's left commit against the working tree. */
+export interface WorkingTreeComparison {
+  readonly commit?: undefined;
+  readonly base: string;
+  readonly direction: 'comparison';
+  readonly parents?: undefined;
+}
+
+/** A diff for the host to open: `left` is the base's side, `right` the commit's or the working tree's. */
 export interface DiffRequest {
-  readonly commit: string;
+  readonly comparison: Comparison;
   readonly left: RevisionFile;
-  readonly right: RevisionFile;
+  readonly right: RevisionFile | WorkingTreeFile;
   readonly preview: boolean;
 }
 
@@ -58,6 +82,9 @@ export type RevisionContent = { readonly kind: 'text'; readonly text: string } |
 
 /** The diff of `file` as `comparison` changes it. */
 export function toDiffRequest(repositoryRoot: string, comparison: Comparison, file: FileChange, preview: boolean): DiffRequest {
+  if (comparison.commit === undefined) {
+    return workingTreeDiff(repositoryRoot, comparison, file, preview);
+  }
   const { commit, base, direction } = comparison;
   const { path } = file;
   const left: RevisionFile =
@@ -65,16 +92,39 @@ export function toDiffRequest(repositoryRoot: string, comparison: Comparison, fi
   const namesBase = base !== undefined && (comparison.direction !== undefined || base !== comparison.parents[0]);
   const range = { ...(direction === undefined ? {} : { direction }), ...(namesBase ? { base } : {}) };
   const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit, ...range } : { repositoryRoot, revision: commit, path, ...range };
-  return { commit, left, right, preview };
+  return { comparison, left, right, preview };
 }
 
-/** The commit or range whose diff shows `file` on its right side; undefined for a left side. */
-export function shownComparison(file: RevisionFile): Pick<RevisionFile, 'direction' | 'base'> & { readonly commit: string } | undefined {
+/** Either revision side names the Comparison: the right side is the file itself, unless deleted. */
+function workingTreeDiff(repositoryRoot: string, comparison: WorkingTreeComparison, file: FileChange, preview: boolean): DiffRequest {
+  const { base } = comparison;
+  const { path } = file;
+  const names = { direction: 'comparison', base, workingTree: true } as const;
+  const left: RevisionFile =
+    file.status === 'A' ? { repositoryRoot, path, ...names } : { repositoryRoot, revision: base, path: file.oldPath ?? path, ...names };
+  const right = file.status === 'D' ? { repositoryRoot, path, ...names } : { absolutePath: join(repositoryRoot, path) };
+  return { comparison, left, right, preview };
+}
+
+/** Which commit or range a diff shows: a commit (`base`: a merge's parent other than its first), a range by its kind and
+ * ends, or a Comparison with the working tree, without `commit`. */
+export interface ShownComparison {
+  readonly commit?: string;
+  readonly direction?: RangeKind;
+  readonly base?: string;
+}
+
+/** The comparison whose diff shows `file` on its right side, or on either side of a working-tree diff; undefined for
+ * other left sides. */
+export function shownComparison(file: RevisionFile): ShownComparison | undefined {
+  const { direction, base } = file;
+  if (file.workingTree === true) {
+    return base === undefined ? undefined : { direction: 'comparison', base };
+  }
   const commit = file.revision ?? file.commit;
   if (commit === undefined) {
     return undefined;
   }
-  const { direction, base } = file;
   return { commit, ...(direction === undefined ? {} : { direction }), ...(base === undefined ? {} : { base }) };
 }
 
@@ -92,6 +142,9 @@ export function toRevisionUri(file: RevisionFile): UriParts {
   if (file.base !== undefined) {
     query.set('base', file.base);
   }
+  if (file.workingTree === true) {
+    query.set('workingTree', '1');
+  }
   return { scheme: REVISION_SCHEME, path: `/${file.path}`, query: query.toString() };
 }
 
@@ -103,6 +156,7 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
   const commit = query.get('commit') ?? undefined;
   const direction = query.get('direction') ?? undefined;
   const base = query.get('base') ?? undefined;
+  const workingTree = query.get('workingTree') ?? undefined;
   const path = uri.path.slice(1);
   if (uri.scheme !== REVISION_SCHEME || repositoryRoot === null || path === '') {
     return undefined;
@@ -110,7 +164,7 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
   if ([revision, commit, base].some((name) => name !== undefined && !isObjectName(name))) {
     return undefined;
   }
-  if (direction !== undefined && !isChangesDirection(direction)) {
+  if ((direction !== undefined && !isRangeKind(direction)) || (workingTree !== undefined && workingTree !== '1')) {
     return undefined;
   }
   return {
@@ -120,6 +174,7 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
     ...(commit === undefined ? {} : { commit }),
     ...(direction === undefined ? {} : { direction }),
     ...(base === undefined ? {} : { base }),
+    ...(workingTree === undefined ? {} : { workingTree: true }),
   };
 }
 

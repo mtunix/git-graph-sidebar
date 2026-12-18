@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readShownFiles } from '../src/core/commitFiles';
 import type { FileView, GraphSession, ShownChanges } from '../src/core/graphSession';
-import type { DiffRequest } from '../src/core/revision';
+import { shownComparison, type DiffRequest } from '../src/core/revision';
 import type { ReviewPosition, ReviewStart } from '../src/core/reviewNavigator';
 import { GraphColor, PROTOCOL_VERSION, type CommitRef, type HistoryRow, type HostMessage, type RefFilter, type RowGraph } from '../src/protocol';
 import { FixtureRepo } from './fixture';
@@ -542,7 +542,7 @@ describe('GraphSession', () => {
     it('diffs a modified file between parent and commit', async () => {
       expect(await open('mod.txt')).toEqual([
         {
-          commit: hash,
+          comparison: { commit: hash, base: parent, parents: [parent] },
           left: { repositoryRoot: repo.path, revision: parent, path: 'mod.txt' },
           right: { repositoryRoot: repo.path, revision: hash, path: 'mod.txt' },
           preview: true,
@@ -553,7 +553,7 @@ describe('GraphSession', () => {
     it('diffs an added file against an empty left side', async () => {
       expect(await open('add.txt', false)).toEqual([
         {
-          commit: hash,
+          comparison: { commit: hash, base: parent, parents: [parent] },
           left: { repositoryRoot: repo.path, path: 'add.txt' },
           right: { repositoryRoot: repo.path, revision: hash, path: 'add.txt' },
           preview: false,
@@ -564,7 +564,7 @@ describe('GraphSession', () => {
     it('diffs a deleted file against an empty right side that names the commit', async () => {
       expect(await open('del.txt')).toEqual([
         {
-          commit: hash,
+          comparison: { commit: hash, base: parent, parents: [parent] },
           left: { repositoryRoot: repo.path, revision: parent, path: 'del.txt' },
           right: { repositoryRoot: repo.path, path: 'del.txt', commit: hash },
           preview: true,
@@ -575,7 +575,7 @@ describe('GraphSession', () => {
     it('diffs a rename from its old path', async () => {
       expect(await open('new.txt')).toEqual([
         {
-          commit: hash,
+          comparison: { commit: hash, base: parent, parents: [parent] },
           left: { repositoryRoot: repo.path, revision: parent, path: 'old.txt' },
           right: { repositoryRoot: repo.path, revision: hash, path: 'new.txt' },
           preview: true,
@@ -638,13 +638,13 @@ describe('GraphSession', () => {
     });
 
     it('diffs a file against the parent, naming it on the right', async () => {
-      const { side, merge } = merged;
+      const { main, side, merge } = merged;
 
       await session.handle({ type: 'openDiff', hash: merge, parent: side, path: 'main/b.txt', preview: true });
 
       expect(diffs).toEqual([
         {
-          commit: merge,
+          comparison: { commit: merge, base: side, parents: [main, side] },
           left: { repositoryRoot: repo.path, path: 'main/b.txt' },
           right: { repositoryRoot: repo.path, revision: merge, path: 'main/b.txt', base: side },
           preview: true,
@@ -673,7 +673,8 @@ describe('GraphSession', () => {
       await session.handle({ type: 'openDiff', hash: merge, parent: side, path: 'main/b.txt', preview: true });
       const right = diffs[0]?.right;
 
-      const shown = right === undefined ? undefined : await readShownFiles('git', right, new AbortController().signal);
+      const comparison = right === undefined || 'absolutePath' in right ? undefined : shownComparison(right);
+      const shown = comparison === undefined ? undefined : await readShownFiles('git', repo.path, comparison, new AbortController().signal);
 
       expect(shown).toEqual({ commit: merge, base: side, parents: [main, side], files: [expect.objectContaining({ path: 'main/b.txt' })] });
     });
@@ -1753,7 +1754,7 @@ describe('GraphSession', () => {
 
         expect(diffs).toEqual([
           {
-            commit: upstream,
+            comparison: { commit: upstream, base: root, direction: 'incoming' },
             left: { repositoryRoot: repo.path, revision: root, path: 'old.txt' },
             right: { repositoryRoot: repo.path, revision: upstream, path: 'new.txt', direction: 'incoming', base: root },
             preview: true,
@@ -1820,6 +1821,287 @@ describe('GraphSession', () => {
       await session.handle(ready);
 
       expect(labels()).toEqual(['local', 'unrelated']);
+    });
+  });
+
+  describe('comparison', () => {
+    describe('of two commits', () => {
+      let first: string;
+      let second: string;
+
+      /** `second` adds, deletes, renames and modifies against `first`, two commits later. */
+      beforeEach(async () => {
+        first = await repo.commit('first', { files: { 'mod.txt': 'a\n', 'gone.txt': 'g\n', 'old.txt': 'r\nr\nr\nr\n' } });
+        await repo.commit('between', { files: { 'mod.txt': 'b\n' } });
+        second = await repo.commit('second', { renames: { 'old.txt': 'new.txt' }, files: { 'gone.txt': null, 'in.txt': 'i\n', 'mod.txt': 'c\n' } });
+        start(200);
+      });
+
+      it('lists the files between them, left to right', async () => {
+        await session.handle({ type: 'selectForCompare', hash: first });
+        await session.handle({ type: 'compareWithSelected', hash: second });
+        messages.length = 0;
+
+        await session.handle({ type: 'expandCommit', left: first, right: second });
+
+        expect(messages).toEqual([
+          {
+            type: 'commitFiles',
+            left: first,
+            right: second,
+            files: [
+              { status: 'D', path: 'gone.txt', lines: { added: 0, removed: 1 } },
+              { status: 'A', path: 'in.txt', lines: { added: 1, removed: 0 } },
+              { status: 'M', path: 'mod.txt', lines: { added: 1, removed: 1 } },
+              { status: 'R', oldPath: 'old.txt', path: 'new.txt', lines: { added: 0, removed: 0 } },
+            ],
+          },
+        ]);
+      });
+
+      it('marks the commit selected for compare, and clears the mark once compared', async () => {
+        await session.handle({ type: 'selectForCompare', hash: first });
+        await session.handle({ type: 'compareWithSelected', hash: second });
+
+        expect(messages).toEqual([
+          { type: 'compareSelection', hash: first },
+          { type: 'comparison', row: { left: first, right: second, leftSubject: 'first', rightSubject: 'second' } },
+          { type: 'compareSelection' },
+        ]);
+      });
+
+      it('puts the ancestor left when it is picked second', async () => {
+        await session.handle({ type: 'selectForCompare', hash: second });
+
+        await session.handle({ type: 'compareWithSelected', hash: first });
+
+        expect(messages).toContainEqual({ type: 'comparison', row: { left: first, right: second, leftSubject: 'first', rightSubject: 'second' } });
+      });
+
+      it('puts the commit picked first left when neither is an ancestor of the other', async () => {
+        await repo.checkout('--orphan=other');
+        const unrelated = await repo.commit('unrelated', { files: { 'u.txt': 'u\n' } });
+        await session.handle({ type: 'selectForCompare', hash: second });
+
+        await session.handle({ type: 'compareWithSelected', hash: unrelated });
+
+        expect(messages).toContainEqual({ type: 'comparison', row: { left: second, right: unrelated, leftSubject: 'second', rightSubject: 'unrelated' } });
+      });
+
+      it('compares nothing without a commit selected for compare', async () => {
+        await expect(session.handle({ type: 'compareWithSelected', hash: second })).rejects.toThrow('No commit is selected for compare');
+        expect(messages).toEqual([]);
+      });
+
+      it('clears the mark when a ref moves', async () => {
+        await session.handle(ready);
+        await session.handle({ type: 'selectForCompare', hash: first });
+        messages.length = 0;
+        await repo.commit('third');
+
+        await session.repositoryChanged();
+
+        expect(messages[0]).toEqual({ type: 'compareSelection' });
+      });
+
+      it('diffs a file between the sides, naming the comparison on the right', async () => {
+        await session.handle({ type: 'openDiff', left: first, right: second, path: 'new.txt', preview: true });
+
+        expect(diffs).toEqual([
+          {
+            comparison: { commit: second, base: first, direction: 'comparison' },
+            left: { repositoryRoot: repo.path, revision: first, path: 'old.txt' },
+            right: { repositoryRoot: repo.path, revision: second, path: 'new.txt', direction: 'comparison', base: first },
+            preview: true,
+          },
+        ]);
+      });
+
+      it('starts the review at the focused file, among the files between the sides', async () => {
+        await session.handle({ type: 'startReview', left: first, right: second, path: 'mod.txt' });
+
+        expect(reviews).toEqual([
+          {
+            repositoryRoot: repo.path,
+            commit: second,
+            base: first,
+            direction: 'comparison',
+            files: [
+              expect.objectContaining({ path: 'gone.txt' }),
+              expect.objectContaining({ path: 'in.txt' }),
+              expect.objectContaining({ path: 'mod.txt' }),
+              expect.objectContaining({ path: 'new.txt' }),
+            ],
+            index: 2,
+          },
+        ]);
+      });
+
+      it('rejects a path the comparison does not change', async () => {
+        await expect(session.handle({ type: 'copyPath', left: first, right: second, path: 'untouched.txt' })).rejects.toThrow(
+          'untouched.txt is not changed by the comparison',
+        );
+      });
+
+      it('rejects a right side that is not an object name', async () => {
+        await expect(session.handle({ type: 'expandCommit', left: first, right: 'HEAD' })).rejects.toThrow('Unsupported webview message');
+      });
+
+      it('shows the review file of a comparison by its sides', () => {
+        session.showReviewPosition({ repositoryRoot: repo.path, commit: second, base: first, direction: 'comparison', path: 'mod.txt' });
+
+        expect(messages).toEqual([{ type: 'reviewFile', file: { left: first, right: second, path: 'mod.txt' } }]);
+      });
+
+      it('replaces the comparison with a new one, which a ref filter change keeps', async () => {
+        await session.handle(ready);
+        await session.handle({ type: 'selectForCompare', hash: first });
+        await session.handle({ type: 'compareWithSelected', hash: second });
+        await session.handle({ type: 'compareWithWorkingTree', hash: first });
+        await session.handle({ type: 'setRefFilter', filter: 'all' });
+        messages.length = 0;
+
+        await session.handle(ready);
+
+        expect(messages.filter((message) => message.type === 'comparison')).toEqual([{ type: 'comparison', row: { left: first, leftSubject: 'first' } }]);
+      });
+
+      it('closes the comparison', async () => {
+        await session.handle({ type: 'compareWithWorkingTree', hash: first });
+        await session.handle({ type: 'closeComparison' });
+        messages.length = 0;
+
+        await session.handle(ready);
+
+        expect(messages.filter((message) => message.type === 'comparison')).toEqual([]);
+      });
+    });
+
+    describe('with the working tree', () => {
+      let head: string;
+
+      /** HEAD tracks `mod.txt`, `del.txt` and a `.gitignore` of `*.log`. */
+      beforeEach(async () => {
+        head = await repo.commit('head', { files: { 'mod.txt': 'a\n', 'del.txt': 'd\n', '.gitignore': '*.log\n' } });
+        start(200);
+        await session.handle({ type: 'compareWithWorkingTree', hash: head });
+      });
+
+      it('names the commit and the working tree', () => {
+        expect(messages).toEqual([{ type: 'comparison', row: { left: head, leftSubject: 'head' } }]);
+      });
+
+      it('lists a modified tracked file, an untracked file as added and no ignored file', async () => {
+        await writeFile(join(repo.path, 'mod.txt'), 'b\n');
+        await writeFile(join(repo.path, 'new.txt'), 'n\n');
+        await writeFile(join(repo.path, 'debug.log'), 'ignored\n');
+        await unlink(join(repo.path, 'del.txt'));
+        messages.length = 0;
+
+        await session.handle({ type: 'expandCommit', left: head });
+
+        expect(messages).toEqual([
+          {
+            type: 'commitFiles',
+            left: head,
+            files: [
+              { status: 'D', path: 'del.txt', lines: { added: 0, removed: 1 } },
+              { status: 'M', path: 'mod.txt', lines: { added: 1, removed: 1 } },
+              { status: 'A', path: 'new.txt' },
+            ],
+          },
+        ]);
+      });
+
+      it('lists a file removed from the index but kept on disk as modified', async () => {
+        await repo.git('rm', '--cached', '-q', 'mod.txt');
+        messages.length = 0;
+
+        await session.handle({ type: 'expandCommit', left: head });
+
+        expect(messages).toEqual([{ type: 'commitFiles', left: head, files: [{ status: 'M', path: 'mod.txt' }] }]);
+      });
+
+      it('lists the files again after a file changes on disk', async () => {
+        await writeFile(join(repo.path, 'mod.txt'), 'b\n');
+        await session.handle({ type: 'expandCommit', left: head });
+        await writeFile(join(repo.path, 'new.txt'), 'n\n');
+        messages.length = 0;
+
+        await session.repositoryChanged();
+
+        expect(messages).toEqual([
+          { type: 'commitFiles', left: head, files: [expect.objectContaining({ path: 'mod.txt' }), { status: 'A', path: 'new.txt' }] },
+        ]);
+      });
+
+      it('posts nothing on a repository change that leaves the files as listed', async () => {
+        await session.handle({ type: 'expandCommit', left: head });
+        messages.length = 0;
+
+        await session.repositoryChanged();
+
+        expect(messages).toEqual([]);
+      });
+
+      it('lists nothing on a repository change before the view lists the files', async () => {
+        await writeFile(join(repo.path, 'new.txt'), 'n\n');
+        messages.length = 0;
+
+        await session.repositoryChanged();
+
+        expect(messages).toEqual([]);
+      });
+
+      it('diffs a file against the working-tree file, naming the comparison on the left', async () => {
+        await writeFile(join(repo.path, 'mod.txt'), 'b\n');
+
+        await session.handle({ type: 'openDiff', left: head, path: 'mod.txt', preview: true });
+
+        expect(diffs).toEqual([
+          {
+            comparison: { base: head, direction: 'comparison' },
+            left: { repositoryRoot: repo.path, revision: head, path: 'mod.txt', direction: 'comparison', base: head, workingTree: true },
+            right: { absolutePath: join(repo.path, 'mod.txt') },
+            preview: true,
+          },
+        ]);
+      });
+
+      it('diffs a deleted file against an empty right side that names the comparison', async () => {
+        await unlink(join(repo.path, 'del.txt'));
+
+        await session.handle({ type: 'openDiff', left: head, path: 'del.txt', preview: true });
+
+        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'del.txt', direction: 'comparison', base: head, workingTree: true });
+      });
+
+      it('opens a file at the working-tree side', async () => {
+        await writeFile(join(repo.path, 'mod.txt'), 'b\n');
+
+        await session.handle({ type: 'openFile', left: head, path: 'mod.txt', at: 'revision' });
+
+        expect(shown).toEqual([{ kind: 'workingTree', path: join(repo.path, 'mod.txt'), reveal: false }]);
+      });
+
+      it("reads a clicked diff's files back from its left side, as F7 in it steps through them", async () => {
+        await writeFile(join(repo.path, 'mod.txt'), 'b\n');
+        await session.handle({ type: 'openDiff', left: head, path: 'mod.txt', preview: true });
+        const left = diffs[0]?.left;
+
+        const comparison = left === undefined ? undefined : shownComparison(left);
+        const files = comparison === undefined ? undefined : await readShownFiles('git', repo.path, comparison, new AbortController().signal);
+
+        expect(files).toEqual({ base: head, direction: 'comparison', files: [expect.objectContaining({ path: 'mod.txt' })] });
+      });
+
+      it('shows the review file of a comparison with the working tree by its left side', () => {
+        messages.length = 0;
+
+        session.showReviewPosition({ repositoryRoot: repo.path, base: head, direction: 'comparison', path: 'mod.txt' });
+
+        expect(messages).toEqual([{ type: 'reviewFile', file: { left: head, path: 'mod.txt' } }]);
+      });
     });
   });
 });

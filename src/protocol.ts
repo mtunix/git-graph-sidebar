@@ -1,5 +1,5 @@
 /** Messages between the webview and the graph session. Bump the version on any breaking change. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface CommitRow {
   readonly hash: string;
@@ -29,19 +29,32 @@ export function isChangesDirection(value: unknown): value is ChangesDirection {
   return value === 'incoming' || value === 'outgoing';
 }
 
-/** What a file list belongs to: a commit, or a changes row's range. */
+/** The pinned row of the Comparison: its left commit against its right one or the working tree. */
+export interface ComparisonRow {
+  readonly left: string;
+  /** Absent: the working tree. */
+  readonly right?: string;
+  readonly leftSubject: string;
+  readonly rightSubject?: string;
+}
+
+/** What a file list belongs to: a commit, a changes row's range, or a Comparison. */
 export type FilesOwner =
   | {
       readonly hash: string;
       /** A merge's parent the files are compared with, other than the first; absent: the first. */
       readonly parent?: string;
     }
-  | { readonly direction: ChangesDirection };
+  | { readonly direction: ChangesDirection }
+  | Pick<ComparisonRow, 'left' | 'right'>;
 
 /** `owner` as messages address it, without the rest of its row or message. */
 export function filesOwner(owner: FilesOwner): FilesOwner {
-  if (!('hash' in owner)) {
+  if ('direction' in owner) {
     return { direction: owner.direction };
+  }
+  if ('left' in owner) {
+    return owner.right === undefined ? { left: owner.left } : { left: owner.left, right: owner.right };
   }
   return owner.parent === undefined ? { hash: owner.hash } : { hash: owner.hash, parent: owner.parent };
 }
@@ -97,14 +110,14 @@ export interface RowGraph {
   readonly curves: readonly GraphCurve[];
 }
 
-/** A file changed by a commit against its first or chosen parent, or across a changes row's range. */
+/** A file changed by a commit against its first or chosen parent, or across a changes row's range or a Comparison. */
 export interface FileChange {
   readonly status: 'A' | 'M' | 'D' | 'R';
   /** Repository-relative, `/`-separated; the new path of a rename. */
   readonly path: string;
   /** Renames only. */
   readonly oldPath?: string;
-  /** Absent for binary files. */
+  /** Absent for binary files and untracked ones. */
   readonly lines?: { readonly added: number; readonly removed: number };
 }
 
@@ -254,6 +267,18 @@ export interface RetryMessage {
   readonly type: 'retry';
 }
 
+/** Row menu → host: marks a commit to compare with the next one picked; `compareWithSelected` compares them,
+ * `compareWithWorkingTree` compares the commit alone with the working tree. */
+export interface CompareMessage {
+  readonly type: 'selectForCompare' | 'compareWithSelected' | 'compareWithWorkingTree';
+  readonly hash: string;
+}
+
+/** Webview → host: the Comparison row's close button. */
+export interface CloseComparisonMessage {
+  readonly type: 'closeComparison';
+}
+
 export type WebviewMessage =
   | ReadyMessage
   | LoadNextPageMessage
@@ -271,7 +296,9 @@ export type WebviewMessage =
   | OpenCommitOnRemoteMessage
   | SearchMessage
   | JumpToMatchMessage
-  | ShowInGraphMessage;
+  | ShowInGraphMessage
+  | CompareMessage
+  | CloseComparisonMessage;
 
 /** Host → webview: replaces all rows. */
 export interface RowsMessage {
@@ -404,6 +431,18 @@ export interface RevealCommitMessage {
   readonly path?: string;
 }
 
+/** Host → webview: the commit marked by Select for Compare; absent once compared or cleared. */
+export interface CompareSelectionMessage {
+  readonly type: 'compareSelection';
+  readonly hash?: string;
+}
+
+/** Host → webview: the Comparison row, replacing the shown one; absent once closed. */
+export interface ComparisonMessage {
+  readonly type: 'comparison';
+  readonly row?: ComparisonRow;
+}
+
 /** Host → webview: a command's search; replaces the search box's text and runs it in Filter mode, as if typed. */
 export interface ShowSearchMessage {
   readonly type: 'showSearch';
@@ -427,7 +466,9 @@ export type HostMessage =
   | GitErrorMessage
   | ShowHoverMessage
   | RevealCommitMessage
-  | ShowSearchMessage;
+  | ShowSearchMessage
+  | CompareSelectionMessage
+  | ComparisonMessage;
 
 const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   rows: true,
@@ -445,6 +486,8 @@ const HOST_MESSAGE_TYPES: Readonly<Record<HostMessage['type'], true>> = {
   showHover: true,
   revealCommit: true,
   showSearch: true,
+  compareSelection: true,
+  comparison: true,
 };
 
 /** Type only: the extension host is the webview's only sender. */
@@ -455,8 +498,8 @@ export function isHostMessage(value: unknown): value is HostMessage {
 /** A row's `data-vscode-context`. VS Code hands it, plus the view id as `webview`, to the commands of the `webview/context`
  * menu items whose `when` names its `webviewSection`. */
 export type RowMenuContext =
-  /** `openOnRemote`: the `when` of Open Commit on Remote. */
-  | { readonly webviewSection: 'commit'; readonly hash: string; readonly openOnRemote?: true }
+  /** `openOnRemote`, `compareWithSelected`: the `when` of Open Commit on Remote, of Compare with Selected. */
+  | { readonly webviewSection: 'commit'; readonly hash: string; readonly openOnRemote?: true; readonly compareWithSelected?: true }
   | ({ readonly webviewSection: 'file'; readonly path: string } & FilesOwner);
 
 /** The argument VS Code passes a row menu's command; type only, the session validates hash and path. */
@@ -475,8 +518,17 @@ export function parseRowMenuCommand(context: unknown): { readonly webview: strin
   return undefined;
 }
 
-/** The hash and parent, or else the direction, of `value`. */
+/** The hash and parent, the direction, or the left and right commits of `value`. */
 function filesOwnerOf(value: object, isHash: (hash: unknown) => hash is string): FilesOwner | undefined {
+  if ('left' in value) {
+    if (!isHash(value.left)) {
+      return undefined;
+    }
+    if (!('right' in value)) {
+      return { left: value.left };
+    }
+    return isHash(value.right) ? { left: value.left, right: value.right } : undefined;
+  }
   if ('hash' in value) {
     if (!isHash(value.hash)) {
       return undefined;
@@ -525,6 +577,10 @@ export const WEBVIEW_STRING_KEYS = [
   'showInGraph',
   'compareWithParent',
   'parentOption',
+  'comparison',
+  'workingTree',
+  'closeComparison',
+  'selectedForCompare',
 ] as const;
 export type WebviewStrings = Readonly<Record<(typeof WEBVIEW_STRING_KEYS)[number], string>>;
 
@@ -537,7 +593,16 @@ export function isObjectName(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 }
 
-const HASH_ONLY_TYPES = ['loadCommitDetails', 'copyHash', 'copyMessage', 'openCommitOnRemote', 'showInGraph'] as const;
+const HASH_ONLY_TYPES = [
+  'loadCommitDetails',
+  'copyHash',
+  'copyMessage',
+  'openCommitOnRemote',
+  'showInGraph',
+  'selectForCompare',
+  'compareWithSelected',
+  'compareWithWorkingTree',
+] as const;
 
 /** A message type that carries only a commit's hash. */
 function isHashOnlyType(type: unknown): type is (typeof HASH_ONLY_TYPES)[number] {
@@ -549,7 +614,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage {
     if (value.type === 'ready' && 'protocolVersion' in value && value.protocolVersion === PROTOCOL_VERSION) {
       return { type: 'ready', protocolVersion: PROTOCOL_VERSION };
     }
-    if (value.type === 'loadNextPage' || value.type === 'retry') {
+    if (value.type === 'loadNextPage' || value.type === 'retry' || value.type === 'closeComparison') {
       return { type: value.type };
     }
     if (isHashOnlyType(value.type) && 'hash' in value && isObjectName(value.hash)) {

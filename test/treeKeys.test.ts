@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GraphColor, type ChangesRow, type CommitRow, type FileChange, type RowGraph } from '../src/protocol';
-import { flattenRows } from '../src/webview/rows';
+import { flattenComparison, flattenRows, ownerKey } from '../src/webview/rows';
 import { treeKeyAction, type KeyInput, type TreeAction } from '../src/webview/treeKeys';
 
 const graph: RowGraph = { inputLanes: [], outputLanes: [], node: 0, nodeColor: GraphColor.foreground1, nodeKind: 'node', curves: [] };
@@ -81,6 +81,16 @@ describe('treeKeyAction', () => {
     ['F7 on a file of a changes row starts the review there', key('F7'), 1, { kind: 'review', owner: { direction: 'outgoing' }, path: 'a.txt' }],
   ])('%s', (_, input, focused, expected) => {
     expect(treeKeyAction(input, ranged, focused, new Set(['outgoing']))).toEqual(expected);
+  });
+
+  const comparison = { left: first.hash, leftSubject: '1' };
+  it.each<[string, KeyInput, number, ReadonlySet<string>, TreeAction | undefined]>([
+    ['→ expands the Comparison row', key('ArrowRight'), 0, new Set(), { kind: 'toggle', key: ownerKey(comparison) }],
+    ['F7 on the Comparison row reviews its files', key('F7'), 0, new Set(), { kind: 'review', owner: { left: first.hash } }],
+    ['F7 on a file of the Comparison starts the review there', key('F7'), 1, new Set([ownerKey(comparison)]), { kind: 'review', owner: { left: first.hash }, path: 'a.txt' }],
+  ])('%s', (_, input, focused, open, expected) => {
+    const listed = flattenComparison(comparison, open, new Map([[ownerKey(comparison), [a]]]), 'list', true);
+    expect(treeKeyAction(input, listed, focused, open)).toEqual(expected);
   });
 
   it('does nothing in an empty list', () => {

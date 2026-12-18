@@ -1,6 +1,6 @@
 import type { FileChange } from '../protocol';
 import { runGit } from './git';
-import { shownComparison, type Comparison, type RevisionFile } from './revision';
+import type { Comparison, ShownComparison } from './revision';
 
 export type ComparedFiles = Comparison & { readonly files: readonly FileChange[] };
 
@@ -14,25 +14,51 @@ export async function readCommitFiles(gitPath: string, cwd: string, hash: string
   return readComparedFiles(gitPath, cwd, { commit: hash, base: parent ?? parents[0], parents }, signal);
 }
 
-/** The files of the diff whose right side is `file`; undefined for a left side. */
-export async function readShownFiles(gitPath: string, file: RevisionFile, signal: AbortSignal): Promise<ComparedFiles | undefined> {
-  const shown = shownComparison(file);
-  if (shown === undefined) {
-    return undefined;
-  }
+/** The files of the diff `shown` names; undefined when it names none. */
+export async function readShownFiles(gitPath: string, cwd: string, shown: ShownComparison, signal: AbortSignal): Promise<ComparedFiles | undefined> {
   const { commit, direction, base } = shown;
   if (direction === undefined) {
-    return readCommitFiles(gitPath, file.repositoryRoot, commit, base, signal);
+    return commit === undefined ? undefined : readCommitFiles(gitPath, cwd, commit, base, signal);
   }
   // `toRevisionUri` names every range's base.
-  return base === undefined ? undefined : readComparedFiles(gitPath, file.repositoryRoot, { commit, base, direction }, signal);
+  if (base === undefined) {
+    return undefined;
+  }
+  if (commit === undefined) {
+    return direction === 'comparison' ? readComparedFiles(gitPath, cwd, { base, direction }, signal) : undefined;
+  }
+  return readComparedFiles(gitPath, cwd, { commit, base, direction }, signal);
 }
 
-/** Changes of `comparison.commit` against its base (none: the empty tree), with renames. */
+/** Changes of `comparison.commit` against its base (none: the empty tree), with renames; of the working tree, with its
+ * untracked files as added. */
 export async function readComparedFiles(gitPath: string, cwd: string, comparison: Comparison, signal: AbortSignal): Promise<ComparedFiles> {
   const { commit, base } = comparison;
+  if (commit === undefined) {
+    return { ...comparison, files: await readWorkingTreeFiles(gitPath, cwd, base, signal) };
+  }
   const diffArgs = ['--no-commit-id', '-r', '-z', '-M', '--raw', '--numstat', ...(base === undefined ? ['--root', commit] : [base, commit]), '--'];
   return { ...comparison, files: parseRawNumstat(await runGit(gitPath, cwd, 'diff-tree', diffArgs, signal)) };
+}
+
+/** `git diff` without the user's diff drivers, textconv and colour; unlike plumbing `diff-index`, it refreshes stat-dirty
+ * files, which would list as modified. */
+export const WORKING_TREE_DIFF_ARGS = ['--no-ext-diff', '--no-textconv', '--no-color', '-M'];
+
+/** Changes of the working tree against `base`, tracked or not; untracked files have no line counts. */
+async function readWorkingTreeFiles(gitPath: string, cwd: string, base: string, signal: AbortSignal): Promise<FileChange[]> {
+  const [diff, untracked] = await Promise.all([
+    runGit(gitPath, cwd, 'diff', [...WORKING_TREE_DIFF_ARGS, '-z', '--raw', '--numstat', base, '--'], signal),
+    runGit(gitPath, cwd, 'ls-files', ['-z', '--others', '--exclude-standard'], signal),
+  ]);
+  // A nested repository lists as its directory, with a trailing slash.
+  const untrackedPaths = new Set(untracked.split('\0').filter((path) => path !== '' && !path.endsWith('/')));
+  // `git rm --cached` leaves a file deleted from the index and untracked on disk: it is the base's file, changed.
+  const tracked = parseRawNumstat(diff).map((file): FileChange =>
+    file.status === 'D' && untrackedPaths.delete(file.path) ? { status: 'M', path: file.path } : file,
+  );
+  const added = [...untrackedPaths].map((path): FileChange => ({ status: 'A', path }));
+  return [...tracked, ...added].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /** `-z --raw --numstat`: raw records (status, one path or a rename's two), then one numstat record per raw record,

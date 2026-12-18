@@ -1,7 +1,9 @@
+import { isAbsolute, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import * as vscode from 'vscode';
 import { readChangeLines } from '../core/changeLines';
 import { readShownFiles, type ComparedFiles } from '../core/commitFiles';
-import { fromRevisionUri, REVISION_SCHEME, shownComparison, toDiffRequest, toRevisionUri, type Comparison } from '../core/revision';
+import { fromRevisionUri, shownComparison, toDiffRequest, type Comparison } from '../core/revision';
 import { shortHash } from '../protocol';
 import {
   openAt,
@@ -16,27 +18,29 @@ import {
 } from '../core/reviewNavigator';
 import { CursorEchoes } from './cursorEchoes';
 import { logError } from './log';
-import { openDiff, rangeName } from './openDiff';
+import { diffSideUri, openDiff, rangeName } from './openDiff';
 import { gitApi, isOpenRepository } from './repositories';
 
 const HINT_MS = 3000;
+/** Context key of the keybindings and title buttons: the active tab is one of this extension's diffs. */
+const DIFF_ACTIVE_KEY = 'gitGraphSidebar.diffActive';
 
 type ReviewedChanges = ComparedFiles & {
   readonly repositoryRoot: string;
   readonly gitPath: string;
 };
 
-type Review = ReviewedChanges & {
-  /** The diff's modified side, as `Uri.toString()`. */
-  readonly uri: string;
-  readonly state: ReviewState;
-};
+type Review = ReviewedChanges & DiffSides & { readonly state: ReviewState };
 
-/** The file of one of this extension's diffs, and that diff's modified side as `Uri.toString()`. */
-interface ShownFile {
+/** A diff's sides, as `Uri.toString()`; a working-tree file is the modified side of any number of diffs. */
+interface DiffSides {
+  readonly original: string;
+  /** The modified side. */
   readonly uri: string;
-  readonly position: ReviewPosition;
 }
+
+/** The file of one of this extension's diffs, and that diff's sides. */
+type ShownFile = DiffSides & { readonly position: ReviewPosition };
 
 /** Next/Previous Change in this extension's diffs: drives the review navigator from the active diff editor. */
 export class ReviewController implements vscode.Disposable {
@@ -64,6 +68,7 @@ export class ReviewController implements vscode.Disposable {
   });
 
   private shown: ShownFile | undefined = shownFile(undefined);
+  private diffActive: boolean | undefined;
   private readonly positionEmitter = new vscode.EventEmitter<ReviewPosition | undefined>();
   readonly onDidChangePosition = this.positionEmitter.event;
   private readonly tabListeners = [
@@ -75,7 +80,9 @@ export class ReviewController implements vscode.Disposable {
     }),
   ];
 
-  constructor(private readonly log: vscode.LogOutputChannel) {}
+  constructor(private readonly log: vscode.LogOutputChannel) {
+    this.updateDiffActive();
+  }
 
   /** The file of the active diff of this extension, or of the last one while its tab stays open. */
   get position(): ReviewPosition | undefined {
@@ -111,10 +118,21 @@ export class ReviewController implements vscode.Disposable {
   }
 
   private updatePosition(): void {
+    this.updateDiffActive();
     const shown = shownFile(this.shown);
-    if (shown?.uri !== this.shown?.uri) {
+    if (!sameDiff(shown, this.shown)) {
       this.shown = shown;
       this.positionEmitter.fire(shown?.position);
+    }
+  }
+
+  private updateDiffActive(): void {
+    const active = extensionDiff(vscode.window.tabGroups.activeTabGroup.activeTab?.input) !== undefined;
+    if (active !== this.diffActive) {
+      this.diffActive = active;
+      void vscode.commands.executeCommand('setContext', DIFF_ACTIVE_KEY, active).then(undefined, (error: unknown) => {
+        logError(this.log, error);
+      });
     }
   }
 
@@ -126,11 +144,12 @@ export class ReviewController implements vscode.Disposable {
   }
 
   private async run(command: ReviewCommand): Promise<void> {
-    const editor = activeDiffEditor();
-    if (editor === undefined) {
+    const active = activeDiffEditor();
+    if (active === undefined) {
       return;
     }
-    const review = await this.reviewOf(editor);
+    const { diff, editor } = active;
+    const review = await this.reviewOf(diff, editor);
     if (review === undefined) {
       return;
     }
@@ -143,38 +162,38 @@ export class ReviewController implements vscode.Disposable {
     await this.apply(editor, step(this.review.state, command));
   }
 
-  /** The review of the commit `editor`'s diff belongs to, positioned at its file. */
-  private async reviewOf(editor: vscode.TextEditor): Promise<Review | undefined> {
-    const uri = editor.document.uri.toString();
-    if (this.review?.uri === uri) {
-      return this.review;
+  /** The review of what `diff` compares, positioned at its file; `editor` shows its modified side. */
+  private async reviewOf(diff: ShownFile, editor: vscode.TextEditor): Promise<Review | undefined> {
+    const cached = this.review !== undefined && sameDiff(this.review, diff) ? this.review : undefined;
+    // A working-tree Comparison changes under an open review; commits don't.
+    if (cached?.commit !== undefined) {
+      return cached;
     }
-    const file = fromRevisionUri(editor.document.uri);
-    if (file === undefined) {
-      return undefined;
-    }
+    const { repositoryRoot, path, ...shown } = diff.position;
     const git = await gitApi();
     // Same trust boundary as the content provider: only repositories the user opened in Git.
-    if (!(await isOpenRepository(git, file.repositoryRoot))) {
+    if (!(await isOpenRepository(git, repositoryRoot))) {
       return undefined;
     }
-    const { repositoryRoot } = file;
     const gitPath = git.git.path;
-    const compared = await readShownFiles(gitPath, file, this.abort.signal);
+    const compared = await readShownFiles(gitPath, repositoryRoot, shown, this.abort.signal);
     if (compared === undefined) {
       return undefined;
     }
     const { files } = compared;
-    const index = files.findIndex((f) => f.path === file.path);
+    const index = files.findIndex((f) => f.path === path);
     const change = files[index];
     if (change === undefined) {
       return undefined;
     }
     const changes = await readChangeLines(gitPath, repositoryRoot, compared, change, this.abort.signal);
-    this.clearHint();
     const paths = files.map((f) => f.path);
+    if (cached !== undefined && isDeepStrictEqual(cached.state.paths, paths) && isDeepStrictEqual(cached.state.changes, changes)) {
+      return cached;
+    }
+    this.clearHint();
     const state: ReviewState = { paths, index, changes, cursorLine: editor.selection.active.line + 1, hint: undefined };
-    return { ...compared, repositoryRoot, gitPath, uri, state };
+    return { ...compared, repositoryRoot, gitPath, original: diff.original, uri: diff.uri, state };
   }
 
   private async apply(editor: vscode.TextEditor, { state, effect }: ReviewStep): Promise<void> {
@@ -212,7 +231,7 @@ export class ReviewController implements vscode.Disposable {
     const changes = await readChangeLines(gitPath, repositoryRoot, review, file, this.abort.signal);
     const { state } = openAt(files.map((f) => f.path), index, changes, at);
     const diff = toDiffRequest(repositoryRoot, review, file, true);
-    this.review = { ...review, uri: vscode.Uri.from(toRevisionUri(diff.right)).toString(), state };
+    this.review = { ...review, original: diffSideUri(diff.left).toString(), uri: diffSideUri(diff.right).toString(), state };
     const position = new vscode.Position(state.cursorLine - 1, 0);
     await openDiff(diff, { selection: new vscode.Range(position, position) });
   }
@@ -245,29 +264,58 @@ export class ReviewController implements vscode.Disposable {
 
 /** The active tab's file when it is one of this extension's diffs; else `previous` while its tab stays open. */
 function shownFile(previous: ShownFile | undefined): ShownFile | undefined {
-  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-  if (input instanceof vscode.TabInputTextDiff) {
-    const file = fromRevisionUri(input.modified);
-    const shown = file === undefined ? undefined : shownComparison(file);
-    if (file !== undefined && shown !== undefined) {
-      const position = { repositoryRoot: file.repositoryRoot, path: file.path, ...shown };
-      return { uri: input.modified.toString(), position };
-    }
+  const shown = extensionDiff(vscode.window.tabGroups.activeTabGroup.activeTab?.input);
+  if (shown !== undefined) {
+    return shown;
   }
   const open = vscode.window.tabGroups.all.some((group) =>
-    group.tabs.some((tab) => tab.input instanceof vscode.TabInputTextDiff && tab.input.modified.toString() === previous?.uri),
+    group.tabs.some((tab) => tab.input instanceof vscode.TabInputTextDiff && sameDiff(previous, diffSides(tab.input))),
   );
   return open ? previous : undefined;
 }
 
-/** The modified side of the active tab when it is one of this extension's diffs. */
-function activeDiffEditor(): vscode.TextEditor | undefined {
-  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-  if (!(input instanceof vscode.TabInputTextDiff) || input.modified.scheme !== REVISION_SCHEME) {
+/** The file `input` shows when it is one of this extension's diffs: its modified side names the comparison, or, for a
+ * working-tree file, its original side does. */
+function extensionDiff(input: unknown): ShownFile | undefined {
+  if (!(input instanceof vscode.TabInputTextDiff)) {
     return undefined;
   }
-  const uri = input.modified.toString();
-  return vscode.window.visibleTextEditors.find((editor) => editor.document.uri.toString() === uri);
+  const right = fromRevisionUri(input.modified);
+  const left = fromRevisionUri(input.original);
+  const file = right ?? (left?.workingTree === true && input.modified.scheme === 'file' ? left : undefined);
+  const shown = file === undefined ? undefined : shownComparison(file);
+  const path = right?.path ?? (file === undefined ? undefined : repositoryPath(file.repositoryRoot, input.modified.fsPath));
+  if (file === undefined || shown === undefined || path === undefined) {
+    return undefined;
+  }
+  return { ...diffSides(input), position: { repositoryRoot: file.repositoryRoot, path, ...shown } };
+}
+
+function diffSides({ original, modified }: vscode.TabInputTextDiff): DiffSides {
+  return { original: original.toString(), uri: modified.toString() };
+}
+
+function sameDiff(a: DiffSides | undefined, b: DiffSides | undefined): boolean {
+  return a?.uri === b?.uri && a?.original === b?.original;
+}
+
+/** `fsPath` relative to `root`, `/`-separated; undefined outside it. */
+function repositoryPath(root: string, fsPath: string): string | undefined {
+  const path = relative(root, fsPath);
+  return path === '' || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? undefined : path.split(sep).join('/');
+}
+
+/** The active tab when it is one of this extension's diffs, and the editor of its modified side. */
+function activeDiffEditor(): { readonly diff: ShownFile; readonly editor: vscode.TextEditor } | undefined {
+  const group = vscode.window.tabGroups.activeTabGroup;
+  const diff = extensionDiff(group.activeTab?.input);
+  if (diff === undefined) {
+    return undefined;
+  }
+  const editors = vscode.window.visibleTextEditors.filter((editor) => editor.document.uri.toString() === diff.uri);
+  // A working-tree file may also be open beside its diff.
+  const editor = editors.find((e) => e.viewColumn === group.viewColumn) ?? editors[0];
+  return editor === undefined ? undefined : { diff, editor };
 }
 
 /** `echoes` expects the move's selection event, if the selection changes. */
@@ -281,15 +329,29 @@ function moveCursor(editor: vscode.TextEditor, line: number, echoes: CursorEchoe
   editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
 }
 
-function hintText(hint: Hint, { commit, direction }: Comparison): string {
+function hintText(hint: Hint, comparison: Comparison): string {
   switch (hint.kind) {
     case 'endOfFile':
       return vscode.l10n.t('End of file — press F7 again for next file: {0}', hint.nextPath);
     case 'startOfFile':
       return vscode.l10n.t('Start of file — press Shift+F7 again for previous file: {0}', hint.previousPath);
     case 'endOfCommit':
-      return direction === undefined ? vscode.l10n.t('End of commit {0}', shortHash(commit)) : vscode.l10n.t('End of {0}', rangeName(direction));
+      switch (comparison.direction) {
+        case undefined:
+          return vscode.l10n.t('End of commit {0}', shortHash(comparison.commit));
+        case 'comparison':
+          return vscode.l10n.t('End of comparison');
+        default:
+          return vscode.l10n.t('End of {0}', rangeName(comparison.direction));
+      }
     case 'startOfCommit':
-      return direction === undefined ? vscode.l10n.t('Start of commit {0}', shortHash(commit)) : vscode.l10n.t('Start of {0}', rangeName(direction));
+      switch (comparison.direction) {
+        case undefined:
+          return vscode.l10n.t('Start of commit {0}', shortHash(comparison.commit));
+        case 'comparison':
+          return vscode.l10n.t('Start of comparison');
+        default:
+          return vscode.l10n.t('Start of {0}', rangeName(comparison.direction));
+      }
   }
 }

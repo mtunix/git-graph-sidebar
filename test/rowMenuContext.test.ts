@@ -18,6 +18,11 @@ describe('parseRowMenuCommand', () => {
       { webview, row: { webviewSection: 'file', hash, parent: 'b'.repeat(40), path: 'a.txt' } },
     ],
     [
+      'a file row of a Comparison with the working tree',
+      { webview, webviewSection: 'file', left: hash, path: 'a.txt', preventDefaultContextMenuItems: true },
+      { webview, row: { webviewSection: 'file', left: hash, path: 'a.txt' } },
+    ],
+    [
       'a file row of a changes row',
       { webview, webviewSection: 'file', direction: 'incoming', path: 'a.txt', preventDefaultContextMenuItems: true },
       { webview, row: { webviewSection: 'file', direction: 'incoming', path: 'a.txt' } },

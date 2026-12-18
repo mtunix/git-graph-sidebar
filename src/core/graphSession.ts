@@ -8,6 +8,7 @@ import {
   type CommitDetails,
   type CommitRef,
   type CommitRow,
+  type ComparisonRow,
   type FileChange,
   type FilesOwner,
   type HistoryRow,
@@ -26,9 +27,9 @@ import { readCommitDetails } from './commitDetails';
 import { readCommitFiles, readComparedFiles, type ComparedFiles } from './commitFiles';
 import { parseDecorations } from './decorations';
 import { errorMessage } from './errorMessage';
-import { epochMilliseconds, GitFieldStream, parseParentIds } from './git';
+import { epochMilliseconds, GitFieldStream, parseParentIds, runGit } from './git';
 import { compareHistoryItemRefs, LaneLayout, toRowGraph, type ISCMHistoryItem, type LaneLayoutOptions, type LaneLayoutViewModel } from './laneLayout';
-import { linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
+import { isAncestor, linkedRemote, reachesBeyond, readMergeBase, readRefs, revisionsOf, selectRefs, type HistoryRef, type RepositoryRefs } from './refs';
 import { RegexTimeoutError } from './regexMatcher';
 import { commitUrlFor, type CommitUrl } from './remoteUrl';
 import { toDiffRequest, type Comparison, type DiffRequest, type RangeComparison, type RevisionFile } from './revision';
@@ -99,6 +100,12 @@ interface HistoryGraph {
   readonly commitUrl: CommitUrl | undefined;
 }
 
+/** The Comparison row; once the view listed a working-tree Comparison's files, `listed` holds the files last posted. */
+interface PinnedComparison {
+  readonly row: ComparisonRow;
+  listed: readonly FileChange[] | undefined;
+}
+
 /** `refCheck`: on a repository change; `reload`: a new history's first page while the previous one's rows are shown. */
 type FailedRead = 'refCheck' | 'reload' | 'nextPage';
 
@@ -132,6 +139,12 @@ export class GraphSession {
   private lastSearch: SearchInput | undefined;
   // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
+  /** By left commit, until the repository changes. */
+  private readonly workingTreeLists = new Map<string, Promise<ComparedFiles>>();
+  /** Counts repository changes: a working-tree list read before the latest one is stale. */
+  private workingTreeVersion = 0;
+  private comparison: PinnedComparison | undefined;
+  private selectedForCompare: string | undefined;
   private reviewFile: ReviewFileMessage = { type: 'reviewFile' };
   /** As last posted since the view's `ready`. */
   private commitLinks = false;
@@ -178,9 +191,11 @@ export class GraphSession {
     return this.history === undefined ? Promise.resolve() : this.refresh();
   }
 
-  /** Built-in Git saw the repository change; reloads the history when a ref moved. */
+  /** Built-in Git saw the repository change; reloads the history when a ref moved, lists a working-tree Comparison anew. */
   repositoryChanged(): Promise<void> {
-    return this.untilDisposed(this.reloadIfRefsMoved());
+    this.workingTreeVersion++;
+    this.workingTreeLists.clear();
+    return this.untilDisposed(Promise.all([this.reloadIfRefsMoved(), this.relistComparison()]).then(() => undefined));
   }
 
   /** Where the review is, in whichever repository; the view marks the file when the review is in this one. */
@@ -188,9 +203,8 @@ export class GraphSession {
     if (position?.repositoryRoot !== this.options.repositoryRoot) {
       this.reviewFile = { type: 'reviewFile' };
     } else {
-      const { commit, direction, base, path } = position;
-      const file = direction === undefined ? { hash: commit, path, ...(base === undefined ? {} : { parent: base }) } : { direction, path };
-      this.reviewFile = { type: 'reviewFile', file };
+      const owner = reviewedOwner(position);
+      this.reviewFile = owner === undefined ? { type: 'reviewFile' } : { type: 'reviewFile', file: { ...owner, path: position.path } };
     }
     this.host.post(this.reviewFile);
   }
@@ -228,6 +242,13 @@ export class GraphSession {
         if (this.reviewFile.file !== undefined) {
           this.host.post(this.reviewFile);
         }
+        if (this.comparison !== undefined) {
+          this.comparison.listed = undefined;
+          this.host.post({ type: 'comparison', row: this.comparison.row });
+        }
+        if (this.selectedForCompare !== undefined) {
+          this.host.post({ type: 'compareSelection', hash: this.selectedForCompare });
+        }
         this.commitLinks = false;
         this.rowsShown = false;
         this.failedRead = undefined;
@@ -246,6 +267,10 @@ export class GraphSession {
         await this.loadNextPage();
         return;
       case 'expandCommit': {
+        if ('left' in request && request.right === undefined) {
+          await this.listWorkingTree(request.left);
+          return;
+        }
         const history = this.history;
         // The view asks again for a range once the new history's rows arrive; `readPage` posts a failed history.
         const dropped = async (): Promise<boolean> =>
@@ -284,6 +309,10 @@ export class GraphSession {
           return;
         }
         const { left, right } = toDiffRequest(this.options.repositoryRoot, ...(await this.changeOf(request, request.path)), true);
+        if ('absolutePath' in right) {
+          await this.host.showFile({ kind: 'workingTree', path: right.absolutePath, reveal: false });
+          return;
+        }
         // A deleted file's commit side is empty; its base side is the last version.
         await this.host.showFile({ kind: 'revision', file: right.revision === undefined ? left : right });
         return;
@@ -335,7 +364,74 @@ export class GraphSession {
       case 'showInGraph':
         await this.showInGraph({ type: 'revealCommit', hash: request.hash });
         return;
+      case 'selectForCompare':
+        this.selectForCompare(request.hash);
+        return;
+      case 'compareWithSelected': {
+        const selected = this.selectedForCompare;
+        if (selected === undefined) {
+          throw new Error('No commit is selected for compare');
+        }
+        // The ancestor is left; of unrelated commits, the one picked first.
+        const left = (await isAncestor(this.options.gitPath, this.options.repositoryRoot, request.hash, selected, this.lifetime.signal)) ? request.hash : selected;
+        await this.compare(left, left === selected ? request.hash : selected);
+        this.selectForCompare(undefined);
+        return;
+      }
+      case 'compareWithWorkingTree':
+        await this.compare(request.hash, undefined);
+        return;
+      case 'closeComparison':
+        this.comparison = undefined;
+        this.host.post({ type: 'comparison' });
+        return;
     }
+  }
+
+  private selectForCompare(hash: string | undefined): void {
+    this.selectedForCompare = hash;
+    this.host.post(hash === undefined ? { type: 'compareSelection' } : { type: 'compareSelection', hash });
+  }
+
+  /** Replaces the Comparison row; `right` absent: the working tree. */
+  private async compare(left: string, right: string | undefined): Promise<void> {
+    const { gitPath, repositoryRoot } = this.options;
+    const [leftSubject = '', rightSubject = ''] = await readSubjects(gitPath, repositoryRoot, right === undefined ? [left] : [left, right], this.lifetime.signal);
+    const row: ComparisonRow = right === undefined ? { left, leftSubject } : { left, right, leftSubject, rightSubject };
+    this.comparison = { row, listed: undefined };
+    this.host.post({ type: 'comparison', row });
+  }
+
+  /** Posts the files of `left` against the working tree; for the Comparison row, again on each repository change that
+   * changes them. */
+  private async listWorkingTree(left: string): Promise<void> {
+    const comparison = this.comparison;
+    const watched = comparison?.row.left === left && comparison.row.right === undefined ? comparison : undefined;
+    let version: number;
+    let files: readonly FileChange[];
+    do {
+      version = this.workingTreeVersion;
+      ({ files } = await this.filesOf({ left }));
+    } while (watched !== undefined && version !== this.workingTreeVersion);
+    if (watched !== undefined) {
+      watched.listed = files;
+    }
+    this.host.post({ type: 'commitFiles', left, files });
+  }
+
+  private async relistComparison(): Promise<void> {
+    const comparison = this.comparison;
+    if (comparison?.listed === undefined || comparison.row.right !== undefined) {
+      return;
+    }
+    const { left } = comparison.row;
+    const version = this.workingTreeVersion;
+    const { files } = await this.filesOf({ left });
+    if (comparison !== this.comparison || version !== this.workingTreeVersion || isDeepStrictEqual(files, comparison.listed)) {
+      return;
+    }
+    comparison.listed = files;
+    this.host.post({ type: 'commitFiles', left, files });
   }
 
   /** The comparison and its change of `path`; rejects a path it does not change, so no other file is reached. */
@@ -343,7 +439,7 @@ export class GraphSession {
     const { files, ...comparison } = await this.filesOf(owner);
     const file = files.find((f) => f.path === path);
     if (file === undefined) {
-      throw new Error(`${path} is not changed by ${'hash' in owner ? owner.hash : `the ${owner.direction} changes`}`);
+      throw new Error(`${path} is not changed by ${'hash' in owner ? owner.hash : 'direction' in owner ? `the ${owner.direction} changes` : 'the comparison'}`);
     }
     return [comparison, file];
   }
@@ -364,22 +460,19 @@ export class GraphSession {
     const { gitPath, repositoryRoot } = this.options;
     if ('hash' in owner) {
       const { hash, parent } = owner;
-      return this.cachedFiles(parent === undefined ? hash : `${hash}:${parent}`, () => readCommitFiles(gitPath, repositoryRoot, hash, parent, this.lifetime.signal));
+      return cached(this.fileLists, parent === undefined ? hash : `${hash}:${parent}`, () => readCommitFiles(gitPath, repositoryRoot, hash, parent, this.lifetime.signal));
+    }
+    if ('left' in owner) {
+      const { left, right } = owner;
+      if (right === undefined) {
+        return cached(this.workingTreeLists, left, () => readComparedFiles(gitPath, repositoryRoot, { base: left, direction: 'comparison' }, this.lifetime.signal));
+      }
+      return cached(this.fileLists, `${left}..${right}`, () => readComparedFiles(gitPath, repositoryRoot, { commit: right, base: left, direction: 'comparison' }, this.lifetime.signal));
     }
     const range = await this.rangeOf(owner.direction);
-    return this.cachedFiles(`${owner.direction}:${range.base}..${range.commit}`, () =>
+    return cached(this.fileLists, `${owner.direction}:${range.base}..${range.commit}`, () =>
       readComparedFiles(gitPath, repositoryRoot, range, this.lifetime.signal),
     );
-  }
-
-  private cachedFiles(key: string, read: () => Promise<ComparedFiles>): Promise<ComparedFiles> {
-    let files = this.fileLists.get(key);
-    if (files === undefined) {
-      files = read();
-      files.catch(() => this.fileLists.delete(key));
-      this.fileLists.set(key, files);
-    }
-    return files;
   }
 
   private async rangeOf(direction: ChangesDirection): Promise<RangeComparison> {
@@ -417,6 +510,9 @@ export class GraphSession {
         this.clearGitFailure();
       }
       return;
+    }
+    if (this.selectedForCompare !== undefined) {
+      this.selectForCompare(undefined);
     }
     await this.reload();
   }
@@ -719,6 +815,41 @@ export class GraphSession {
   private postSearchError(id: number, error: SearchError, canSearchAllBranches = false): void {
     this.host.post({ type: 'searchResults', id, rows: [], done: true, error, canSearchAllBranches });
   }
+}
+
+/** `read`'s result under `key` in `lists`; a failed read is dropped, so the next asks git again. */
+function cached(lists: Map<string, Promise<ComparedFiles>>, key: string, read: () => Promise<ComparedFiles>): Promise<ComparedFiles> {
+  const listed = lists.get(key);
+  if (listed !== undefined) {
+    return listed;
+  }
+  const files = read();
+  files.catch(() => {
+    // A cleared list may hold a newer read by now.
+    if (lists.get(key) === files) {
+      lists.delete(key);
+    }
+  });
+  lists.set(key, files);
+  return files;
+}
+
+/** The file list `position` shows, as the view addresses it. */
+function reviewedOwner({ commit, direction, base }: ReviewPosition): FilesOwner | undefined {
+  switch (direction) {
+    case undefined:
+      return commit === undefined ? undefined : { hash: commit, ...(base === undefined ? {} : { parent: base }) };
+    case 'comparison':
+      return base === undefined ? undefined : { left: base, ...(commit === undefined ? {} : { right: commit }) };
+    default:
+      return { direction };
+  }
+}
+
+/** The subjects of `hashes`, in their order. */
+async function readSubjects(gitPath: string, cwd: string, hashes: readonly string[], signal: AbortSignal): Promise<string[]> {
+  const output = await runGit(gitPath, cwd, 'log', ['--no-walk=unsorted', '-z', '--format=%s', ...hashes, '--'], signal);
+  return output.split('\0');
 }
 
 /** The loaded match nearest after or before position `from`. */

@@ -15,6 +15,10 @@ Still read-only. It won't rebase anything behind your back.
   changed files, as a list or a tree.
 - **Diffs**: click a file to open it against its parent. `F7` / `Shift+F7` (or `Alt+F5` / `Shift+Alt+F5`) step through
   every change in the commit, across files. An expanded merge picks the parent its files, diffs and steps compare with.
+- **Compare** two commits: **Select for Compare** on one row, **Compare with Selected** on another; or a commit with
+  your files: **Compare with Working Tree**. The comparison stays pinned above the graph; expand it for the changed
+  files, untracked ones included, diffed and stepped through with `F7` like a commit's. The working-tree side is the
+  file itself, editable, and the list follows your changes.
 - **Ref filter**: draw only the current branch, its upstream and base (Auto), every ref (All), or the branches and tags
   you pick.
 - **Search** commits by hash, message, author or committer, with match case and regular expressions.
@@ -26,7 +30,7 @@ Still read-only. It won't rebase anything behind your back.
   graph to the commits that touched it, as a `path:` search.
 - **Reveal Line in Git Graph** (editor menu): scrolls to the commit that last changed the cursor's line, expanded, its
   file marked. Unsaved edits count. A commit the ref filter doesn't draw shows as a `hash:` search of all branches.
-- **Row menus**: copy hash or message, open the commit on GitHub, GitLab, Bitbucket or Azure
+- **Row menus**: copy hash or message, compare, open the commit on GitHub, GitLab, Bitbucket or Azure
   DevOps; open a file at that
   revision or as it is now, reveal it, copy its path.
 - **Fetch**, **Refresh** and **Repository** switching from the view's title bar.
@@ -73,8 +77,8 @@ IDEA Keybindings keymap does) can win, since VS Code orders extension keybinding
 in your keybindings.json, which always wins:
 
 ```json
-{ "key": "f7", "command": "gitGraphSidebar.nextChange", "when": "isInDiffEditor && resourceScheme == git-graph-sidebar" },
-{ "key": "shift+f7", "command": "gitGraphSidebar.previousChange", "when": "isInDiffEditor && resourceScheme == git-graph-sidebar" }
+{ "key": "f7", "command": "gitGraphSidebar.nextChange", "when": "isInDiffEditor && gitGraphSidebar.diffActive" },
+{ "key": "shift+f7", "command": "gitGraphSidebar.previousChange", "when": "isInDiffEditor && gitGraphSidebar.diffActive" }
 ```
 
 ## Requirements

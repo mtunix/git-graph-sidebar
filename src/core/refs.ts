@@ -171,6 +171,19 @@ export async function readMergeBase(gitPath: string, cwd: string, refs: Reposito
   }
 }
 
+/** Whether `ancestor` is `descendant` or one of its ancestors. */
+export async function isAncestor(gitPath: string, cwd: string, ancestor: string, descendant: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    await runGit(gitPath, cwd, 'merge-base', ['--is-ancestor', ancestor, descendant], signal);
+    return true;
+  } catch (error) {
+    if (error instanceof GitError && error.exitCode === 1) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** What `git log --stdin` reads to walk the history of `refs`; an unborn branch has none. */
 export function revisionsOf(refs: readonly HistoryRef[]): string[] {
   return refs.flatMap((ref) => ref.revision ?? []);

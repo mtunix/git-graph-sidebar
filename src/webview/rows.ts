@@ -1,4 +1,14 @@
-import { filesOwner, type ChangesRow, type CommitRow, type FileChange, type FileLayout, type FilesOwner, type HistoryRow, type SearchResultRow } from '../protocol';
+import {
+  filesOwner,
+  type ChangesRow,
+  type CommitRow,
+  type ComparisonRow,
+  type FileChange,
+  type FileLayout,
+  type FilesOwner,
+  type HistoryRow,
+  type SearchResultRow,
+} from '../protocol';
 import { fileTree, type FileTreeEntry } from './fileTree';
 
 /** A commit of the graph, or a Filter-mode search result, which has no lanes until the search's graph arrives. */
@@ -13,17 +23,24 @@ interface ChildPosition extends TreePosition {
   readonly setSize: number;
 }
 
-/** One rendered row; file rows are ordinary rows so the list stays flat. `owner`: the commit or changes row listing the file. */
+/** A row that expands to its files. */
+export type FilesRow<C extends ListedCommit = CommitRow> = C | ChangesRow | ComparisonRow;
+
+/** One rendered row; file rows are ordinary rows so the list stays flat. `owner`: the row listing the file. */
 export type ViewRow<C extends ListedCommit = CommitRow> =
   | ({ readonly kind: 'commit'; readonly commit: C } & TreePosition)
   | ({ readonly kind: 'changes'; readonly changes: ChangesRow } & TreePosition)
+  | ({ readonly kind: 'comparison'; readonly comparison: ComparisonRow } & TreePosition)
   /** `depth`: tree layout only. */
-  | ({ readonly kind: 'file'; readonly owner: C | ChangesRow; readonly file: FileChange; readonly depth?: number } & ChildPosition)
-  | (Extract<FileTreeEntry, { kind: 'folder' }> & { readonly owner: C | ChangesRow } & ChildPosition);
+  | ({ readonly kind: 'file'; readonly owner: FilesRow<C>; readonly file: FileChange; readonly depth?: number } & ChildPosition)
+  | (Extract<FileTreeEntry, { kind: 'folder' }> & { readonly owner: FilesRow<C> } & ChildPosition);
 
-/** Keys the expanded rows and their files: a commit's hash or a changes row's direction. */
+/** Keys the expanded rows and their files: a commit's hash, a changes row's direction, or a Comparison's two sides. */
 export function ownerKey(owner: FilesOwner): string {
-  return 'hash' in owner ? owner.hash : owner.direction;
+  if ('hash' in owner) {
+    return owner.hash;
+  }
+  return 'direction' in owner ? owner.direction : `${owner.left}↔${owner.right ?? 'workingTree'}`;
 }
 
 /** Keys file lists: `ownerKey`, and a merge's chosen parent. */
@@ -55,9 +72,18 @@ export function listedFiles(
   );
 }
 
-/** The commit or changes row a row expands to its files; file and folder rows expand to nothing. */
-export function expandable<C extends ListedCommit>(row: ViewRow<C> | undefined): C | ChangesRow | undefined {
-  return row?.kind === 'commit' ? row.commit : row?.kind === 'changes' ? row.changes : undefined;
+/** The row a row expands to the files of; file and folder rows expand to nothing. */
+export function expandable<C extends ListedCommit>(row: ViewRow<C> | undefined): FilesRow<C> | undefined {
+  switch (row?.kind) {
+    case 'commit':
+      return row.commit;
+    case 'changes':
+      return row.changes;
+    case 'comparison':
+      return row.comparison;
+    default:
+      return undefined;
+  }
 }
 
 /** Unique among the rows of one list. */
@@ -67,6 +93,8 @@ export function rowKey(row: ViewRow<ListedCommit>): string {
       return row.commit.hash;
     case 'changes':
       return row.changes.direction;
+    case 'comparison':
+      return ownerKey(row.comparison);
     case 'file':
       return `${ownerKey(row.owner)}:${row.file.path}`;
     case 'folder':
@@ -76,7 +104,7 @@ export function rowKey(row: ViewRow<ListedCommit>): string {
 
 /** The tree level, from 1 for history rows. */
 export function rowLevel(row: ViewRow<ListedCommit>): number {
-  return row.kind === 'commit' || row.kind === 'changes' ? 1 : 2 + (row.depth ?? 0);
+  return row.kind === 'file' || row.kind === 'folder' ? 2 + (row.depth ?? 0) : 1;
 }
 
 export function flattenRows(
@@ -105,9 +133,20 @@ export function flattenResults(
   ]);
 }
 
+/** The Comparison row, with its files below it when expanded. */
+export function flattenComparison(
+  comparison: ComparisonRow,
+  expanded: ReadonlySet<string>,
+  files: ReadonlyMap<string, readonly FileChange[]>,
+  layout: FileLayout,
+  compactFolders: boolean,
+): ViewRow<ListedCommit>[] {
+  return [{ kind: 'comparison', comparison, position: 1 }, ...filesOf<ListedCommit>(comparison, expanded, files, layout, compactFolders)];
+}
+
 /** The rows of `owner`'s files when it is expanded. */
 function filesOf<C extends ListedCommit>(
-  owner: C | ChangesRow,
+  owner: FilesRow<C>,
   expanded: ReadonlySet<string>,
   files: ReadonlyMap<string, readonly FileChange[]>,
   layout: FileLayout,

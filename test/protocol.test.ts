@@ -21,6 +21,8 @@ describe('filesOwner', () => {
     ['a commit', { webviewSection: 'file', hash, path: 'a.txt' }, { hash }],
     ["a merge's chosen parent", { webviewSection: 'file', hash, parent, path: 'a.txt' }, { hash, parent }],
     ['a range', { webviewSection: 'file', direction: 'incoming', path: 'a.txt' }, { direction: 'incoming' }],
+    ['a Comparison', { webviewSection: 'file', left: hash, right: parent, path: 'a.txt' }, { left: hash, right: parent }],
+    ['a Comparison with the working tree', { webviewSection: 'file', left: hash, path: 'a.txt' }, { left: hash }],
   ])('keeps %s of a file row, without the rest of it', (_, row, expected) => {
     expect(filesOwner(row)).toEqual(expected);
   });

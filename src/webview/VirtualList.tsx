@@ -17,7 +17,7 @@ export interface VirtualListProps<T> {
   readonly items: readonly T[];
   readonly rowHeight: number;
   readonly itemKey: (item: T) => string;
-  /** One `<li>`, `rowHeight` tall, with the id `virtualRowId(index)`. */
+  /** One `<li>`, `rowHeight` tall, with the id `virtualRowId(index, idPrefix)`. */
   readonly renderItem: (item: T, index: number) => ComponentChildren;
   /** Called once per `items` while the viewport is near the end; undefined once nothing more will load. */
   readonly onNearEnd: (() => void) | undefined;
@@ -32,12 +32,14 @@ export interface VirtualListProps<T> {
   readonly listAttributes?: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'>;
   /** The `<ul>`'s active descendant while rendered. */
   readonly activeIndex?: number;
+  /** Tells the rows' ids apart from another list's on the page. */
+  readonly idPrefix?: string;
   /** Below the last item, scrolling with the list. */
   readonly footer?: ComponentChildren;
 }
 
-export function virtualRowId(index: number): string {
-  return `row-${String(index)}`;
+export function virtualRowId(index: number, prefix = 'row'): string {
+  return `${prefix}-${String(index)}`;
 }
 
 /** A scrolling list that renders only the rows in view, each `rowHeight` tall. */
@@ -53,6 +55,7 @@ export function VirtualList<T>({
   scrollTo,
   listAttributes,
   activeIndex = -1,
+  idPrefix,
   footer,
 }: VirtualListProps<T>): JSX.Element {
   const container = useRef<HTMLDivElement>(null);
@@ -117,7 +120,7 @@ export function VirtualList<T>({
     if (awaiting?.onShown === undefined) {
       return;
     }
-    const row = document.getElementById(virtualRowId(items.findIndex((item) => itemKey(item) === awaiting.key)));
+    const row = document.getElementById(virtualRowId(items.findIndex((item) => itemKey(item) === awaiting.key), idPrefix));
     if (row !== null) {
       awaitingShown.current = undefined;
       awaiting.onShown(row);
@@ -164,7 +167,7 @@ export function VirtualList<T>({
         {...listAttributes}
         class="rows-content"
         style={{ height: `${String(items.length * rowHeight)}px`, paddingTop: `${String(start * rowHeight)}px` }}
-        aria-activedescendant={activeIndex >= start && activeIndex < end ? virtualRowId(activeIndex) : undefined}
+        aria-activedescendant={activeIndex >= start && activeIndex < end ? virtualRowId(activeIndex, idPrefix) : undefined}
       >
         {items.slice(start, end).map((item, i) => (
           <Fragment key={itemKey(item)}>{renderItem(item, start + i)}</Fragment>

@@ -150,6 +150,19 @@ body {
   overflow-y: auto;
 }
 
+/* Pinned above the graph; its files scroll within it past this height. */
+.comparison {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 40%;
+  border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border));
+}
+
+.comparison > .rows {
+  flex: 0 1 auto;
+}
+
 .rows-content {
   box-sizing: border-box;
   margin: 0;
@@ -168,8 +181,23 @@ body {
 
 .row.commit,
 .row.changes,
+.row.comparison,
 .row.file {
   cursor: pointer;
+}
+
+.compare-icon {
+  flex: none;
+  margin-right: 2px;
+}
+
+.compare-mark {
+  flex: none;
+  margin-left: 4px;
+}
+
+.row.comparison > .row-action {
+  opacity: 1;
 }
 
 .subject {

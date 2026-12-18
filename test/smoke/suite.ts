@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as vscode from 'vscode';
@@ -328,6 +328,67 @@ async function aMergeRowComparesWithTheChosenParent(repo: FixtureRepo): Promise<
   }
 }
 
+// Real row menus compare two commits, then HEAD with the working tree; real F7 on the pinned row steps through its diffs,
+// whose right side is the editable working-tree file.
+async function theRowMenusCompareCommitsAndTheWorkingTree(repo: FixtureRepo): Promise<void> {
+  try {
+    const base = await repo.commit('compare base');
+    const head = await repo.commit('compare me', { files: { 'w1.txt': TEN_LINES, 'w2.txt': TEN_LINES } });
+    await writeFile(join(repo.path, 'w1.txt'), TEN_LINES.replace('l3', 'L3'));
+    await writeFile(join(repo.path, 'w2.txt'), TEN_LINES.replace('l6', 'L6'));
+    await writeFile(join(repo.path, 'w3.txt'), 'untracked\n');
+    const short = (hash: string): string => hash.slice(0, 7);
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
+    const rowOf = (subject: string): string =>
+      `[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === ${JSON.stringify(subject)})?.parentElement`;
+    const headRow = rowOf('compare me');
+    const comparison = "view.querySelector('.row.comparison')";
+    await viewReaches(`${headRow} !== undefined`, 'commit not listed');
+
+    await openRowMenu(headRow);
+    await clickMenuItem('Select for Compare');
+    await viewReaches(`${headRow}.getAttribute('aria-label').endsWith(', selected for compare')`, 'row not marked for compare');
+    assert.ok((await openRowMenu(rowOf('compare base'))).includes('Compare with Selected'), 'Compare with Selected not offered on another row');
+    await clickMenuItem('Compare with Selected');
+    await viewReaches(`${comparison}?.textContent === '${short(base)} ↔ ${short(head)}'`, 'ancestor not compared left');
+    await viewReaches(`!${headRow}.getAttribute('aria-label').includes('selected for compare')`, 'mark kept once compared');
+
+    await openRowMenu(headRow);
+    await clickMenuItem('Compare with Working Tree');
+    await viewReaches(`${comparison}?.textContent === '${short(head)} ↔ Working Tree'`, 'working-tree comparison not shown');
+    await evaluateInView(`${comparison}.click()`);
+    await viewReaches(`${filesUnder(comparison)} === 'w1.txt,w2.txt,w3.txt'`, 'comparison not expanded to its files, untracked included');
+    const tree = "view.querySelector('.comparison [role=tree]')";
+    await viewReaches(`(${tree}.focus(), view.activeElement === ${tree} && ${tree}.querySelector('.row.focused') === ${comparison})`, 'comparison row not focused');
+    await pressFunctionKey(7);
+
+    const onDisk = (name: string) => (uri: vscode.Uri) => uri.scheme === 'file' && uri.fsPath === join(repo.path, name);
+    const w1 = await visibleEditor(onDisk('w1.txt'));
+    await cursorReaches(w1, 2);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, `w1.txt (${short(head)} ↔ Working Tree)`);
+    await viewReaches("view.querySelector('.comparison .row.current .name')?.textContent === 'w1.txt'", 'reviewed file not marked');
+    const edited = await w1.edit((edit) => {
+      edit.replace(new vscode.Range(7, 0, 7, 2), 'L8');
+    });
+    assert.ok(edited, 'working-tree side not editable');
+    assert.equal(w1.document.isDirty, true);
+    assert.ok(await w1.document.save(), 'working-tree side not saved');
+    await pressFunctionKey(7);
+    await cursorReaches(w1, 7);
+    await pressFunctionKey(7); // End-of-file hint.
+    await pressFunctionKey(7);
+    await cursorReaches(await visibleEditor(onDisk('w2.txt')), 5);
+
+    await evaluateInView(`${comparison}.querySelector('.row-action').click()`);
+    await viewReaches(`${comparison} === null`, 'comparison not closed');
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await repo.git('checkout', '--', 'w1.txt', 'w2.txt');
+    await rm(join(repo.path, 'w3.txt'), { force: true });
+  }
+}
+
 // Types into the search box and presses Enter and Escape the way the input's own events reach the view.
 async function showInGraphThenEnterMovesBetweenMatches(repo: FixtureRepo): Promise<void> {
   const input = "view.querySelector('.search-field input')";
@@ -461,6 +522,9 @@ const ROW_MENU_LABELS: readonly unknown[] = [
   'Open Commit on Remote',
   'Copy Commit Hash',
   'Copy Commit Message',
+  'Select for Compare',
+  'Compare with Selected',
+  'Compare with Working Tree',
   'Open File at Revision',
   'Open Current File',
   'Reveal in Explorer',
@@ -506,12 +570,12 @@ async function rowMenusActOnTheirRow(repo: FixtureRepo): Promise<void> {
     const row = "[...view.querySelectorAll('.subject')].find((subject) => subject.textContent === 'menu me')?.parentElement";
     await viewReaches(`${row} !== undefined`, 'commit not listed');
 
-    assert.deepEqual(await openRowMenu(row), ['Copy Commit Hash', 'Copy Commit Message']);
+    assert.deepEqual(await openRowMenu(row), ['Copy Commit Hash', 'Copy Commit Message', 'Select for Compare', 'Compare with Working Tree']);
     // Never clicked: it would open a browser.
     await repo.git('remote', 'add', 'origin', 'https://github.com/owner/repo.git');
     await vscode.commands.executeCommand('gitGraphSidebar.refresh');
     await viewReaches(`${row}?.dataset.vscodeContext.includes('openOnRemote')`, 'commit link not offered');
-    assert.deepEqual(await openRowMenu(row), ['Open Commit on Remote', 'Copy Commit Hash', 'Copy Commit Message']);
+    assert.deepEqual(await openRowMenu(row), ['Open Commit on Remote', 'Copy Commit Hash', 'Copy Commit Message', 'Select for Compare', 'Compare with Working Tree']);
 
     await evaluateInView(`${row}.click()`);
     const fileRow = "[...view.querySelectorAll('.row.file')].find((file) => file.querySelector('.name')?.textContent === 'menu.txt')";
@@ -962,6 +1026,7 @@ export async function run(): Promise<void> {
     await aFailedReloadKeepsTheRowsUntilRetry(viewRepo);
     await f7OnTheOutgoingRowReviewsItsRange(viewRepo);
     await aMergeRowComparesWithTheChosenParent(viewRepo);
+    await theRowMenusCompareCommitsAndTheWorkingTree(viewRepo);
     await thePickerSwitchesTheRepository();
     await openFileHistoryFiltersToTheFile(viewRepo);
     await revealLineShowsItsCommit(viewRepo);

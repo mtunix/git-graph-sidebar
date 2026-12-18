@@ -7,6 +7,9 @@ const COMMIT_COMMANDS: Readonly<Record<string, (hash: string) => WebviewMessage>
   'gitGraphSidebar.copyCommitHash': (hash) => ({ type: 'copyHash', hash }),
   'gitGraphSidebar.copyCommitMessage': (hash) => ({ type: 'copyMessage', hash }),
   'gitGraphSidebar.openCommitOnRemote': (hash) => ({ type: 'openCommitOnRemote', hash }),
+  'gitGraphSidebar.selectForCompare': (hash) => ({ type: 'selectForCompare', hash }),
+  'gitGraphSidebar.compareWithSelected': (hash) => ({ type: 'compareWithSelected', hash }),
+  'gitGraphSidebar.compareWithWorkingTree': (hash) => ({ type: 'compareWithWorkingTree', hash }),
 };
 const FILE_COMMANDS: Readonly<Record<string, (owner: FilesOwner, path: string) => WebviewMessage>> = {
   'gitGraphSidebar.openFileAtRevision': (owner, path) => ({ type: 'openFile', ...owner, path, at: 'revision' }),
