@@ -97,7 +97,8 @@ export function VirtualList<T>({
 
   // Only a reveal made while mounted scrolls: later pages must not pull the view back, nor a remount skip the restore.
   const revealedAtMount = useRef(reveal);
-  const awaitingShown = useRef<RowReveal>(undefined);
+  /** `checked`: its row was looked for once, in the pass that scrolled. */
+  const awaitingShown = useRef<{ readonly reveal: RowReveal; checked: boolean }>(undefined);
   useLayoutEffect(() => {
     const element = container.current;
     awaitingShown.current = undefined;
@@ -111,19 +112,24 @@ export function VirtualList<T>({
     pendingRestore.current = undefined;
     element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight, reveal.align);
     setScrollTop(element.scrollTop);
-    awaitingShown.current = reveal;
+    awaitingShown.current = { reveal, checked: false };
   }, [reveal]);
 
-  // After the reveal effect: a row already rendered is shown in the same pass, one scrolled in from outside the window a pass later.
+  // After the reveal effect: a row already rendered is shown in the same pass, one scrolled in from outside the window a pass
+  // later. Not shown by then, the key left the rows (a reload): a later pass would call `onShown` long after the request.
   useLayoutEffect(() => {
     const awaiting = awaitingShown.current;
-    if (awaiting?.onShown === undefined) {
+    if (awaiting?.reveal.onShown === undefined) {
       return;
     }
-    const row = document.getElementById(virtualRowId(items.findIndex((item) => itemKey(item) === awaiting.key), idPrefix));
+    const row = document.getElementById(virtualRowId(items.findIndex((item) => itemKey(item) === awaiting.reveal.key), idPrefix));
+    if (row === null && !awaiting.checked) {
+      awaiting.checked = true;
+      return;
+    }
+    awaitingShown.current = undefined;
     if (row !== null) {
-      awaitingShown.current = undefined;
-      awaiting.onShown(row);
+      awaiting.reveal.onShown(row);
     }
   });
 
