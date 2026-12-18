@@ -18,7 +18,7 @@ export function diffSideUri(side: RevisionFile | WorkingTreeFile): vscode.Uri {
 /** A commit, or a merge against a parent other than its first as git writes the range: `parent..merge`; a changes row's
  * title; a Comparison's two sides. */
 function comparisonName(comparison: Comparison): string {
-  switch (comparison.direction) {
+  switch (comparison.range) {
     case undefined: {
       const { commit, base, parents } = comparison;
       return base === undefined || base === parents[0] ? shortHash(commit) : `${shortHash(base)}..${shortHash(commit)}`;
@@ -28,7 +28,7 @@ function comparisonName(comparison: Comparison): string {
       return `${shortHash(base)} ↔ ${commit === undefined ? vscode.l10n.t('Working Tree') : shortHash(commit)}`;
     }
     default:
-      return rangeName(comparison.direction);
+      return rangeName(comparison.range);
   }
 }
 

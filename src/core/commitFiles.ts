@@ -16,8 +16,8 @@ export async function readCommitFiles(gitPath: string, cwd: string, hash: string
 
 /** The files of the diff `shown` names; undefined when it names none. */
 export async function readShownFiles(gitPath: string, cwd: string, shown: ShownComparison, signal: AbortSignal): Promise<ComparedFiles | undefined> {
-  const { commit, direction, base } = shown;
-  if (direction === undefined) {
+  const { commit, range, base } = shown;
+  if (range === undefined) {
     return commit === undefined ? undefined : readCommitFiles(gitPath, cwd, commit, base, signal);
   }
   // `toRevisionUri` names every range's base.
@@ -25,9 +25,9 @@ export async function readShownFiles(gitPath: string, cwd: string, shown: ShownC
     return undefined;
   }
   if (commit === undefined) {
-    return direction === 'comparison' ? readComparedFiles(gitPath, cwd, { base, direction }, signal) : undefined;
+    return range === 'comparison' ? readComparedFiles(gitPath, cwd, { base, range }, signal) : undefined;
   }
-  return readComparedFiles(gitPath, cwd, { commit, base, direction }, signal);
+  return readComparedFiles(gitPath, cwd, { commit, base, range }, signal);
 }
 
 /** Changes of `comparison.commit` against its base (none: the empty tree), with renames; of the working tree, with its

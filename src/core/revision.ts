@@ -15,7 +15,7 @@ export interface RevisionFile {
   /** The commit whose diff shows this empty side; change stepping finds the commit of a deleted file's diff by it. */
   readonly commit?: string;
   /** The range whose diff shows this file, on its right side; change stepping compares against `base` then. */
-  readonly direction?: RangeKind;
+  readonly range?: RangeKind;
   /** On the right side of a range's diff, or of a merge's against a parent other than its first. */
   readonly base?: string;
   /** On either revision side of a Comparison with the working tree; `base` names its left commit. */
@@ -44,7 +44,7 @@ export interface CommitComparison {
   readonly base: string | undefined;
   /** First parent first; tells a merge's chosen parent from its first. */
   readonly parents: readonly string[];
-  readonly direction?: undefined;
+  readonly range?: undefined;
 }
 
 export interface RangeComparison {
@@ -52,7 +52,7 @@ export interface RangeComparison {
   readonly commit: string;
   /** The merge base, or the Comparison's left commit. */
   readonly base: string;
-  readonly direction: RangeKind;
+  readonly range: RangeKind;
   readonly parents?: undefined;
 }
 
@@ -60,7 +60,7 @@ export interface RangeComparison {
 export interface WorkingTreeComparison {
   readonly commit?: undefined;
   readonly base: string;
-  readonly direction: 'comparison';
+  readonly range: 'comparison';
   readonly parents?: undefined;
 }
 
@@ -86,13 +86,13 @@ export function toDiffRequest(repositoryRoot: string, comparison: Comparison, fi
   if (comparison.commit === undefined) {
     return workingTreeDiff(repositoryRoot, comparison, file, preview);
   }
-  const { commit, base, direction } = comparison;
+  const { commit, base, range } = comparison;
   const { path } = file;
   const left: RevisionFile =
     file.status === 'A' || base === undefined ? { repositoryRoot, path } : { repositoryRoot, revision: base, path: file.oldPath ?? path };
-  const namesBase = base !== undefined && (comparison.direction !== undefined || base !== comparison.parents[0]);
-  const range = { ...(direction === undefined ? {} : { direction }), ...(namesBase ? { base } : {}) };
-  const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit, ...range } : { repositoryRoot, revision: commit, path, ...range };
+  const namesBase = base !== undefined && (range !== undefined || base !== comparison.parents[0]);
+  const names = { ...(range === undefined ? {} : { range }), ...(namesBase ? { base } : {}) };
+  const right: RevisionFile = file.status === 'D' ? { repositoryRoot, path, commit, ...names } : { repositoryRoot, revision: commit, path, ...names };
   return { comparison, left, right, preview };
 }
 
@@ -100,7 +100,7 @@ export function toDiffRequest(repositoryRoot: string, comparison: Comparison, fi
 function workingTreeDiff(repositoryRoot: string, comparison: WorkingTreeComparison, file: FileChange, preview: boolean): DiffRequest {
   const { base } = comparison;
   const { path } = file;
-  const names = { direction: 'comparison', base, workingTree: true } as const;
+  const names = { range: 'comparison', base, workingTree: true } as const;
   const left: RevisionFile =
     file.status === 'A' ? { repositoryRoot, path, ...names } : { repositoryRoot, revision: base, path: file.oldPath ?? path, ...names };
   const right = file.status === 'D' ? { repositoryRoot, path, ...names } : { absolutePath: join(repositoryRoot, path) };
@@ -111,22 +111,22 @@ function workingTreeDiff(repositoryRoot: string, comparison: WorkingTreeComparis
  * ends, or a Comparison with the working tree, without `commit`. */
 export interface ShownComparison {
   readonly commit?: string;
-  readonly direction?: RangeKind;
+  readonly range?: RangeKind;
   readonly base?: string;
 }
 
 /** The comparison whose diff shows `file` on its right side, or on either side of a working-tree diff; undefined for
  * other left sides. */
 export function shownComparison(file: RevisionFile): ShownComparison | undefined {
-  const { direction, base } = file;
+  const { range, base } = file;
   if (file.workingTree === true) {
-    return base === undefined ? undefined : { direction: 'comparison', base };
+    return base === undefined ? undefined : { range: 'comparison', base };
   }
   const commit = file.revision ?? file.commit;
   if (commit === undefined) {
     return undefined;
   }
-  return { commit, ...(direction === undefined ? {} : { direction }), ...(base === undefined ? {} : { base }) };
+  return { commit, ...(range === undefined ? {} : { range }), ...(base === undefined ? {} : { base }) };
 }
 
 /** `fsPath` relative to `root`, `/`-separated; undefined outside it. */
@@ -147,8 +147,8 @@ export function toRevisionUri(file: RevisionFile): UriParts {
   if (file.commit !== undefined) {
     query.set('commit', file.commit);
   }
-  if (file.direction !== undefined) {
-    query.set('direction', file.direction);
+  if (file.range !== undefined) {
+    query.set('range', file.range);
   }
   if (file.base !== undefined) {
     query.set('base', file.base);
@@ -165,7 +165,8 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
   const repositoryRoot = query.get('repository');
   const revision = query.get('revision') ?? undefined;
   const commit = query.get('commit') ?? undefined;
-  const direction = query.get('direction') ?? undefined;
+  // Diff tabs restored from 0.0.x name it `direction`.
+  const range = query.get('range') ?? query.get('direction') ?? undefined;
   const base = query.get('base') ?? undefined;
   const workingTree = query.get('workingTree') ?? undefined;
   const path = uri.path.slice(1);
@@ -175,7 +176,7 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
   if ([revision, commit, base].some((name) => name !== undefined && !isObjectName(name))) {
     return undefined;
   }
-  if ((direction !== undefined && !isRangeKind(direction)) || (workingTree !== undefined && workingTree !== '1')) {
+  if ((range !== undefined && !isRangeKind(range)) || (workingTree !== undefined && workingTree !== '1')) {
     return undefined;
   }
   return {
@@ -183,7 +184,7 @@ export function fromRevisionUri(uri: UriParts): RevisionFile | undefined {
     path,
     ...(revision === undefined ? {} : { revision }),
     ...(commit === undefined ? {} : { commit }),
-    ...(direction === undefined ? {} : { direction }),
+    ...(range === undefined ? {} : { range }),
     ...(base === undefined ? {} : { base }),
     ...(workingTree === undefined ? {} : { workingTree: true }),
   };

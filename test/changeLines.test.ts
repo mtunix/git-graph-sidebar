@@ -61,6 +61,6 @@ describe('readChangeLines', () => {
     const hash = await repo.commit('add', { files: { 'a.txt': TEN_LINES } });
     await writeFile(join(repo.path, 'a.txt'), TEN_LINES.replace('l4', 'L4').replace('l9', 'L9'));
 
-    expect(await readChangeLines('git', repo.path, { base: hash, direction: 'comparison' }, { status: 'M', path: 'a.txt' }, abort.signal)).toEqual([4, 9]);
+    expect(await readChangeLines('git', repo.path, { base: hash, range: 'comparison' }, { status: 'M', path: 'a.txt' }, abort.signal)).toEqual([4, 9]);
   });
 });

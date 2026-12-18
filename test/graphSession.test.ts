@@ -700,7 +700,7 @@ describe('GraphSession', () => {
     });
 
     it('shows the review file of a range by its direction', () => {
-      session.showReviewPosition({ ...position(repo.path), direction: 'incoming' });
+      session.showReviewPosition({ ...position(repo.path), range: 'incoming' });
 
       expect(messages).toEqual([{ type: 'reviewFile', file: { direction: 'incoming', path: 'a.txt' } }]);
     });
@@ -1754,9 +1754,9 @@ describe('GraphSession', () => {
 
         expect(diffs).toEqual([
           {
-            comparison: { commit: upstream, base: root, direction: 'incoming' },
+            comparison: { commit: upstream, base: root, range: 'incoming' },
             left: { repositoryRoot: repo.path, revision: root, path: 'old.txt' },
-            right: { repositoryRoot: repo.path, revision: upstream, path: 'new.txt', direction: 'incoming', base: root },
+            right: { repositoryRoot: repo.path, revision: upstream, path: 'new.txt', range: 'incoming', base: root },
             preview: true,
           },
         ]);
@@ -1765,7 +1765,7 @@ describe('GraphSession', () => {
       it('names the range on the empty right side of a deleted file', async () => {
         await session.handle({ type: 'openDiff', direction: 'incoming', path: 'gone.txt', preview: true });
 
-        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'gone.txt', commit: upstream, direction: 'incoming', base: root });
+        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'gone.txt', commit: upstream, range: 'incoming', base: root });
       });
 
       it("starts the review of a range at the focused file, among the range's files", async () => {
@@ -1776,7 +1776,7 @@ describe('GraphSession', () => {
             repositoryRoot: repo.path,
             commit: local,
             base: root,
-            direction: 'outgoing',
+            range: 'outgoing',
             files: [expect.objectContaining({ path: 'mod.txt' }), expect.objectContaining({ path: 'out.txt' })],
             index: 1,
           },
@@ -1787,7 +1787,7 @@ describe('GraphSession', () => {
         await session.handle({ type: 'openFile', direction: 'outgoing', path: 'mod.txt', at: 'revision' });
 
         expect(shown).toEqual([
-          { kind: 'revision', file: { repositoryRoot: repo.path, revision: local, path: 'mod.txt', direction: 'outgoing', base: root } },
+          { kind: 'revision', file: { repositoryRoot: repo.path, revision: local, path: 'mod.txt', range: 'outgoing', base: root } },
         ]);
       });
 
@@ -1917,9 +1917,9 @@ describe('GraphSession', () => {
 
         expect(diffs).toEqual([
           {
-            comparison: { commit: second, base: first, direction: 'comparison' },
+            comparison: { commit: second, base: first, range: 'comparison' },
             left: { repositoryRoot: repo.path, revision: first, path: 'old.txt' },
-            right: { repositoryRoot: repo.path, revision: second, path: 'new.txt', direction: 'comparison', base: first },
+            right: { repositoryRoot: repo.path, revision: second, path: 'new.txt', range: 'comparison', base: first },
             preview: true,
           },
         ]);
@@ -1933,7 +1933,7 @@ describe('GraphSession', () => {
             repositoryRoot: repo.path,
             commit: second,
             base: first,
-            direction: 'comparison',
+            range: 'comparison',
             files: [
               expect.objectContaining({ path: 'gone.txt' }),
               expect.objectContaining({ path: 'in.txt' }),
@@ -1956,7 +1956,7 @@ describe('GraphSession', () => {
       });
 
       it('shows the review file of a comparison by its sides', () => {
-        session.showReviewPosition({ repositoryRoot: repo.path, commit: second, base: first, direction: 'comparison', path: 'mod.txt' });
+        session.showReviewPosition({ repositoryRoot: repo.path, commit: second, base: first, range: 'comparison', path: 'mod.txt' });
 
         expect(messages).toEqual([{ type: 'reviewFile', file: { left: first, right: second, path: 'mod.txt' } }]);
       });
@@ -2116,8 +2116,8 @@ describe('GraphSession', () => {
 
         expect(diffs).toEqual([
           {
-            comparison: { base: head, direction: 'comparison' },
-            left: { repositoryRoot: repo.path, revision: head, path: 'mod.txt', direction: 'comparison', base: head, workingTree: true },
+            comparison: { base: head, range: 'comparison' },
+            left: { repositoryRoot: repo.path, revision: head, path: 'mod.txt', range: 'comparison', base: head, workingTree: true },
             right: { absolutePath: join(repo.path, 'mod.txt') },
             preview: true,
           },
@@ -2129,7 +2129,7 @@ describe('GraphSession', () => {
 
         await session.handle({ type: 'openDiff', left: head, path: 'del.txt', preview: true });
 
-        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'del.txt', direction: 'comparison', base: head, workingTree: true });
+        expect(diffs[0]?.right).toEqual({ repositoryRoot: repo.path, path: 'del.txt', range: 'comparison', base: head, workingTree: true });
       });
 
       it('opens a file at the working-tree side', async () => {
@@ -2148,13 +2148,13 @@ describe('GraphSession', () => {
         const comparison = left === undefined ? undefined : shownComparison(left);
         const files = comparison === undefined ? undefined : await readShownFiles('git', repo.path, comparison, new AbortController().signal);
 
-        expect(files).toEqual({ base: head, direction: 'comparison', files: [expect.objectContaining({ path: 'mod.txt' })] });
+        expect(files).toEqual({ base: head, range: 'comparison', files: [expect.objectContaining({ path: 'mod.txt' })] });
       });
 
       it('shows the review file of a comparison with the working tree by its left side', () => {
         messages.length = 0;
 
-        session.showReviewPosition({ repositoryRoot: repo.path, base: head, direction: 'comparison', path: 'mod.txt' });
+        session.showReviewPosition({ repositoryRoot: repo.path, base: head, range: 'comparison', path: 'mod.txt' });
 
         expect(messages).toEqual([{ type: 'reviewFile', file: { left: head, path: 'mod.txt' } }]);
       });

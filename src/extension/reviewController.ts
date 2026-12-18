@@ -313,22 +313,22 @@ function hintText(hint: Hint, comparison: Comparison): string {
     case 'startOfFile':
       return vscode.l10n.t('Start of file — press Shift+F7 again for previous file: {0}', hint.previousPath);
     case 'endOfCommit':
-      switch (comparison.direction) {
+      switch (comparison.range) {
         case undefined:
           return vscode.l10n.t('End of commit {0}', shortHash(comparison.commit));
         case 'comparison':
           return vscode.l10n.t('End of comparison');
         default:
-          return vscode.l10n.t('End of {0}', rangeName(comparison.direction));
+          return vscode.l10n.t('End of {0}', rangeName(comparison.range));
       }
     case 'startOfCommit':
-      switch (comparison.direction) {
+      switch (comparison.range) {
         case undefined:
           return vscode.l10n.t('Start of commit {0}', shortHash(comparison.commit));
         case 'comparison':
           return vscode.l10n.t('Start of comparison');
         default:
-          return vscode.l10n.t('Start of {0}', rangeName(comparison.direction));
+          return vscode.l10n.t('Start of {0}', rangeName(comparison.range));
       }
   }
 }

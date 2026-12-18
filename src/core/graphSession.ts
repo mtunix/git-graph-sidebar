@@ -141,7 +141,8 @@ export class GraphSession {
   private latestReveal = 0;
   /** The view sends a search again for each new history; only a changed one is a new search. */
   private lastSearch: SearchInput | undefined;
-  // By hash and chosen parent, or by a range's direction and ends: commits are immutable, so a file list never goes stale.
+  // By hash and chosen parent, by a changes row's direction and ends, or by a Comparison's `left..right`: commits are
+  // immutable, so a file list never goes stale.
   private readonly fileLists = new Map<string, Promise<ComparedFiles>>();
   /** By left commit, until `forgetWorkingTree`. */
   private readonly workingTreeLists = new Map<string, Promise<ComparedFiles>>();
@@ -479,9 +480,9 @@ export class GraphSession {
     if ('left' in owner) {
       const { left, right } = owner;
       if (right === undefined) {
-        return cached(this.workingTreeLists, left, () => readComparedFiles(gitPath, repositoryRoot, { base: left, direction: 'comparison' }, this.lifetime.signal));
+        return cached(this.workingTreeLists, left, () => readComparedFiles(gitPath, repositoryRoot, { base: left, range: 'comparison' }, this.lifetime.signal));
       }
-      return cached(this.fileLists, `${left}..${right}`, () => readComparedFiles(gitPath, repositoryRoot, { commit: right, base: left, direction: 'comparison' }, this.lifetime.signal));
+      return cached(this.fileLists, `${left}..${right}`, () => readComparedFiles(gitPath, repositoryRoot, { commit: right, base: left, range: 'comparison' }, this.lifetime.signal));
     }
     const range = await this.rangeOf(owner.direction);
     return cached(this.fileLists, `${owner.direction}:${range.base}..${range.commit}`, () =>
@@ -860,14 +861,14 @@ function cached(lists: Map<string, Promise<ComparedFiles>>, key: string, read: (
 }
 
 /** The file list `position` shows, as the view addresses it. */
-function reviewedOwner({ commit, direction, base }: ReviewPosition): FilesOwner | undefined {
-  switch (direction) {
+function reviewedOwner({ commit, range, base }: ReviewPosition): FilesOwner | undefined {
+  switch (range) {
     case undefined:
       return commit === undefined ? undefined : { hash: commit, ...(base === undefined ? {} : { parent: base }) };
     case 'comparison':
       return base === undefined ? undefined : { left: base, ...(commit === undefined ? {} : { right: commit }) };
     default:
-      return { direction };
+      return { direction: range };
   }
 }
 
@@ -939,7 +940,7 @@ function commitRow(viewModel: LaneLayoutViewModel<Commit> & { readonly kind: 'HE
 function rangeIn(graph: HistoryGraph | undefined, direction: ChangesDirection): RangeComparison | undefined {
   const tip = (direction === 'incoming' ? graph?.refs.upstream : graph?.refs.current)?.revision;
   const base = graph?.mergeBase;
-  return tip === undefined || base === undefined ? undefined : { commit: tip, base, direction };
+  return tip === undefined || base === undefined ? undefined : { commit: tip, base, range: direction };
 }
 
 function draws(drawn: readonly HistoryRef[], ref: HistoryRef | undefined): boolean {

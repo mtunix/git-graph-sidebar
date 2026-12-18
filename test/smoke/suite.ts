@@ -240,7 +240,7 @@ async function f7OnTheOutgoingRowReviewsItsRange(repo: FixtureRepo): Promise<voi
     await repo.commit('outgoing 1', { files: { 'o1.txt': TEN_LINES.replace('l4', 'L4') } });
     const tip = await repo.commit('outgoing 2', { files: { 'o2.txt': TEN_LINES.replace('l7', 'L7') } });
     const revisionOf = (path: string) => (uri: vscode.Uri) =>
-      uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(tip) && uri.query.includes('direction=outgoing');
+      uri.scheme === REVISION_SCHEME && uri.path === path && uri.query.includes(tip) && uri.query.includes('range=outgoing');
     await vscode.commands.executeCommand('workbench.view.explorer');
     await vscode.commands.executeCommand('gitGraphSidebar.graph.focus');
     const row = "view.querySelector('.row.changes')";
