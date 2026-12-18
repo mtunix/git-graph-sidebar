@@ -6,6 +6,13 @@ const OVERSCAN_ROWS = 10;
 /** Rows left below the viewport when the next page is requested. */
 const PREFETCH_ROWS = 100;
 
+export interface RowReveal {
+  readonly key: string;
+  readonly align: RevealAlign;
+  /** Called with the row's element once it renders. */
+  readonly onShown?: (row: HTMLElement) => void;
+}
+
 export interface VirtualListProps<T> {
   readonly items: readonly T[];
   readonly rowHeight: number;
@@ -18,7 +25,7 @@ export interface VirtualListProps<T> {
   readonly restoreScrollTop: number | undefined;
   readonly onScroll?: (scrollTop: number) => void;
   /** Each new object scrolls the item with this key into view, ending any restore. */
-  readonly reveal?: { readonly key: string; readonly align: RevealAlign } | undefined;
+  readonly reveal?: RowReveal | undefined;
   /** Each new object scrolls to `top`, ending any restore. */
   readonly scrollTo?: { readonly top: number } | undefined;
   /** Spread onto the `<ul>`, e.g. the tree role and its key handling. */
@@ -87,8 +94,10 @@ export function VirtualList<T>({
 
   // Only a reveal made while mounted scrolls: later pages must not pull the view back, nor a remount skip the restore.
   const revealedAtMount = useRef(reveal);
+  const awaitingShown = useRef<RowReveal>(undefined);
   useLayoutEffect(() => {
     const element = container.current;
+    awaitingShown.current = undefined;
     if (element === null || reveal === undefined || reveal === revealedAtMount.current) {
       return;
     }
@@ -99,7 +108,21 @@ export function VirtualList<T>({
     pendingRestore.current = undefined;
     element.scrollTop = revealScrollTop(index, element.scrollTop, element.clientHeight, rowHeight, reveal.align);
     setScrollTop(element.scrollTop);
+    awaitingShown.current = reveal;
   }, [reveal]);
+
+  // After the reveal effect: a row already rendered is shown in the same pass, one scrolled in from outside the window a pass later.
+  useLayoutEffect(() => {
+    const awaiting = awaitingShown.current;
+    if (awaiting?.onShown === undefined) {
+      return;
+    }
+    const row = document.getElementById(virtualRowId(items.findIndex((item) => itemKey(item) === awaiting.key)));
+    if (row !== null) {
+      awaitingShown.current = undefined;
+      awaiting.onShown(row);
+    }
+  });
 
   const scrolledToAtMount = useRef(scrollTo);
   useLayoutEffect(() => {

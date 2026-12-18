@@ -25,17 +25,14 @@ import { formatRelativeDate, strings } from './l10n';
 import { RowRefBadges } from './RefBadges';
 import { changesTitle, parentLabels, rowLabel } from './rowLabel';
 import { comparedOwner, filesKey, flattenResults, flattenRows, listedFiles, ownerKey, rowKey, rowLevel, type ListedCommit, type ViewRow } from './rows';
-import type { RevealAlign } from './rowWindow';
 import { SearchBox } from './SearchBox';
 import { narrowWhenCleared, scrollAcrossSearch, searchedInput, type SearchMode } from './searchInput';
 import { appendSearchResults, layOutSearchResults, type SearchResults } from './searchResults';
 import { hasModifier, treeKeyAction } from './treeKeys';
-import { VirtualList, virtualRowId } from './VirtualList';
+import { VirtualList, virtualRowId, type RowReveal } from './VirtualList';
 import type { VsCodeApi, WebviewState } from './vscodeApi';
 
 const SEARCH_DEBOUNCE_MS = 300;
-
-type RowReveal = { readonly key: string; readonly align: RevealAlign };
 
 export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   // Undefined until the first page: the graph mounts with rows, so it can't ask for a page before `ready`.
@@ -91,6 +88,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const [compactFolders, setCompactFolders] = useState(true);
   const [badges, setBadges] = useState<BadgeMode>('filter');
   const hover = useHover();
+  const tree = useRef<HTMLUListElement>(null);
   // The review's file or the revealed line's, whichever came last.
   const [markedFile, setMarkedFile] = useState<ReviewFileMessage['file']>();
   const [commitLinks, setCommitLinks] = useState(false);
@@ -402,7 +400,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
   const focusedIndex = useMemo(() => (focusedKey === undefined ? -1 : listed.findIndex((row) => rowKey(row) === focusedKey)), [listed, focusedKey]);
   // -1 while more may load.
   const listSize = filtering ? (results.done ? results.rows.length : -1) : historyEnded ? (commits?.length ?? 0) : -1;
-  const focusedElement = (): HTMLElement | null => document.getElementById(virtualRowId(focusedIndex));
+  const revealRow = (row: ViewRow<ListedCommit>, onShown?: RowReveal['onShown']): void => {
+    setReveal({ key: rowKey(row), align: 'nearest', ...(onShown === undefined ? {} : { onShown }) });
+  };
 
   const onTreeKeyDown = (event: KeyboardEvent): void => {
     const action = treeKeyAction(event, listed, focusedIndex, expanded);
@@ -416,7 +416,7 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         const row = listed[action.index];
         if (row !== undefined) {
           setFocusedKey(rowKey(row));
-          setReveal({ key: rowKey(row), align: 'nearest' });
+          revealRow(row);
         }
         break;
       }
@@ -438,23 +438,27 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
       return;
     }
     event.stopPropagation();
-    const row = focusedElement();
-    if (row !== null) {
-      const { left, bottom } = row.getBoundingClientRect();
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+    const row = listed[focusedIndex];
+    if (row !== undefined) {
+      revealRow(row, (element) => {
+        const { left, bottom } = element.getBoundingClientRect();
+        element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+      });
     }
   };
 
   showHoverRequests.current = () => {
     const row = listed[focusedIndex];
-    const element = focusedElement();
-    const tree = element?.parentElement ?? null;
-    if (row?.kind === 'commit' && element !== null && tree !== null && document.activeElement === tree && document.hasFocus()) {
-      hover.showFor(row.commit, element, tree);
+    const treeElement = tree.current;
+    if (row?.kind === 'commit' && treeElement !== null && document.activeElement === treeElement && document.hasFocus()) {
+      revealRow(row, (element) => {
+        hover.showFor(row.commit, element, treeElement);
+      });
     }
   };
 
   const treeAttributes: Omit<HTMLAttributes<HTMLUListElement>, 'class' | 'style'> = {
+    ref: tree,
     role: 'tree',
     'aria-label': strings.graphLabel,
     tabIndex: 0,
