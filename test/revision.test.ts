@@ -69,6 +69,7 @@ describe('repositoryPath', () => {
     ['a file in a UNC share', win32, '\\\\server\\share\\repo', '\\\\server\\share\\repo\\src\\a.ts', 'src/a.ts'],
     ['a file in another UNC share', win32, '\\\\server\\share\\repo', '\\\\server\\other\\repo\\a.ts', undefined],
     ['a Windows file beside the root', win32, 'C:\\repo', 'C:\\other\\a.ts', undefined],
+    ['the parent of a Windows root', win32, 'C:\\repo\\sub', 'C:\\repo', undefined],
   ])('%s', (_, path, root, fsPath, expected) => {
     expect(repositoryPath(root, fsPath, path)).toBe(expected);
   });

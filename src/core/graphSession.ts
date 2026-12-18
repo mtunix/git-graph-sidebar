@@ -39,7 +39,7 @@ import { compileSearchQuery, parseSearchQuery, RepeatedPrefixError, type Compile
 
 export const DEFAULT_PAGE_SIZE = 200;
 /** Where doubling batches stop growing: each batch is one `appendRows`, which the view lays out at once. */
-export const MAX_BATCH_COMMITS = 12_800;
+const MAX_BATCH_COMMITS = 12_800;
 
 export interface GraphSessionOptions {
   readonly repositoryRoot: string;
