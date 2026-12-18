@@ -609,9 +609,9 @@ export function App({ vscode }: { readonly vscode: VsCodeApi }): JSX.Element {
         onMouseLeave={hover.leave}
       >
         {'graph' in row.commit && <Graph graph={row.commit.graph} />}
+        {row.commit.hash === selectedForCompare && <span class="codicon codicon-git-compare compare-mark" title={strings.selectedForCompare} />}
         <span class="subject">{row.commit.subject}</span>
         <RowRefBadges refs={row.commit.refs} mode={badges} />
-        {row.commit.hash === selectedForCompare && <span class="codicon codicon-git-compare compare-mark" title={strings.selectedForCompare} />}
         {showAuthorAndDate && <AuthorAndDate commit={row.commit} />}
         {expanded.has(row.commit.hash) && (
           <ParentPicker

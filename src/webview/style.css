@@ -78,6 +78,8 @@ body {
 
 .search-toggle:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
+  /* Clear of a pressed toggle's border. */
+  outline-offset: 1px;
 }
 
 .search-toggle[aria-pressed='true'] {
@@ -193,7 +195,7 @@ body {
 
 .compare-mark {
   flex: none;
-  margin-left: 4px;
+  margin-right: 4px;
 }
 
 .row.comparison > .row-action {
@@ -347,7 +349,8 @@ body {
   max-width: 50%;
   height: 18px;
   margin-left: 4px;
-  padding: 0 2px;
+  /* Chromium draws the arrow over the text of a select narrower than its options. */
+  padding: 0 16px 0 2px;
   font: inherit;
   color: var(--vscode-dropdown-foreground);
   background-color: var(--vscode-dropdown-background);
@@ -365,7 +368,7 @@ body {
  *  Graph rules below: Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See ThirdPartyNotices.txt in the project root for license information.
  *  Ported from microsoft/vscode 1.148.0 scm.css: the node's background-coloured ring, hollow HEAD/incoming/outgoing
- *  centres, hover colours, ref badges.
+ *  centres, HEAD's semi-bold label, hover colours, ref badges.
  *--------------------------------------------------------------------------------------------*/
 .graph {
   flex-shrink: 0;
@@ -377,6 +380,14 @@ body {
 
 .graph > circle {
   stroke: var(--vscode-sideBar-background);
+}
+
+.row:has(> .graph-HEAD) > .subject {
+  font-weight: 600;
+}
+
+.row:has(> .graph-HEAD) > .row-detail {
+  font-weight: var(--vscode-fontWeight-semiBold, 600);
 }
 
 .graph-HEAD > circle:last-child,
@@ -523,6 +534,11 @@ body {
   color: var(--vscode-editorHoverWidget-foreground);
   background-color: var(--vscode-editorHoverWidget-background);
   border-top: 1px solid var(--vscode-editorHoverWidget-border);
+}
+
+.hover:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
 }
 
 .hover > div {
