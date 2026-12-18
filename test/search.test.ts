@@ -324,6 +324,16 @@ describe('GraphSession search', () => {
     expect(await found('needle', { allBranches: true })).toEqual(['needle on detached HEAD']);
   });
 
+  it('flags "search all branches" for, and searches, a detached HEAD outside the picked refs', async () => {
+    await repo.commit('root');
+    await repo.checkout('--detach');
+    await repo.commit('needle on detached HEAD');
+    start({ refFilter: ['refs/heads/main'] });
+
+    expect(await distinctAllBranchesFlags('needle')).toEqual([true]);
+    expect(await found('needle', { allBranches: true })).toEqual(['needle on detached HEAD']);
+  });
+
   it('searches nothing on an unborn branch', async () => {
     start();
 

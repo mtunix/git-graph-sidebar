@@ -680,8 +680,7 @@ export class GraphSession {
     try {
       const refs = await readRefs(gitPath, repositoryRoot, signal);
       const drawn = selectRefs(refs, this.filter);
-      const undrawn = refs.all.filter((ref) => !draws(drawn, ref));
-      // A detached HEAD is drawn but in no ref.
+      const undrawn = selectRefs(refs, 'all').filter((ref) => !draws(drawn, ref));
       const searched = allBranches ? [...drawn, ...undrawn] : drawn;
       canSearchAllBranches = !allBranches && (await reachesBeyond(gitPath, repositoryRoot, revisionsOf(undrawn), revisionsOf(drawn), signal));
       const colorRefs = resultRefColorer(refs, drawn);
