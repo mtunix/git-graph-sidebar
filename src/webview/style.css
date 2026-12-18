@@ -288,23 +288,30 @@ body {
   outline-offset: 2px;
 }
 
-/* The review's file or the revealed line's, coloured like Explorer's active file in an unfocused tree. */
+/* The review's file or the revealed line's, like Explorer's active file in an unfocused tree; high contrast outlines it. */
 .row.current,
 .row.current:hover {
   color: var(--vscode-list-inactiveSelectionForeground);
   background-color: var(--vscode-list-inactiveSelectionBackground);
+  outline: 1px dotted var(--vscode-contrastActiveBorder, transparent);
+  outline-offset: -1px;
 }
 
-/* Highlight mode's matches, coloured like the editor's find matches. */
+/* Highlight mode's matches, like the editor's find matches. Same specificity, so order matters; the focus ring outranks them. */
 .row.match {
   background-color: var(--vscode-editor-findMatchHighlightBackground);
   outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
   outline-offset: -1px;
 }
 
+.vscode-high-contrast .match {
+  outline-style: dotted;
+}
+
 .row.current-match {
   background-color: var(--vscode-editor-findMatchBackground);
-  outline-color: var(--vscode-editor-findMatchBorder, transparent);
+  outline: 2px solid var(--vscode-editor-findMatchBorder, transparent);
+  outline-offset: -2px;
 }
 
 /* Like the SCM views' inline actions. */
